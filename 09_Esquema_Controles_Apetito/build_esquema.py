@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Esquema Excel: controles de apetito por dimension (ejemplo 2 iniciativas)."""
-import sys, re, datetime as dt
+"""Esquema to be de controles de apetito IA (v2, 30/11/2026).
+Solo campos existentes de Reporte iniciativas IA y Playbook 20.11; lo nuevo se marca como 'to be'.
+Uso: python build_esquema.py <ruta_repo> <salida.xlsx>"""
+import sys, datetime as dt
 import pandas as pd
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -8,700 +10,585 @@ from openpyxl.formatting.rule import FormulaRule
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.utils import get_column_letter as L
 
-REPO = sys.argv[1]
-OUT = sys.argv[2]
+REPO, OUT = sys.argv[1], sys.argv[2]
 IDS = ["BCP-0312", "BCP-0086"]
 
 rep = pd.read_excel(f"{REPO}/Inputs/Reporte iniciativas IA.xlsx", sheet_name=None)
-pb = pd.read_excel(f"{REPO}/Inputs/Playbook Iniciativas IA (20.11.2026).xlsx", sheet_name="IniciativasVistaActual")
-pb["cod"] = pb["Código"].astype(str).str.replace(r"\s+", "", regex=True)
+pbk = pd.read_excel(f"{REPO}/Inputs/Playbook Iniciativas IA (20.11.2026).xlsx", sheet_name="IniciativasVistaActual")
+pbk["cod"] = pbk["Código"].astype(str).str.replace(r"\s+", "", regex=True)
 
-# ---------------- estilos ----------------
-F = "Arial"
-NAVY = "1F3864"; BLUE = "2E75B6"; LIGHT = "DDEBF7"; GREY = "F2F2F2"
+# ---------- estilos ----------
+F = "Arial"; NAVY = "1F3864"; BLUE = "2E75B6"; GREY = "F2F2F2"; ORANGE = "C55A11"; ORLIGHT = "FBE5D6"
 def font(**k): return Font(name=F, size=k.pop("size", 9), **k)
-HFILL = PatternFill("solid", fgColor=NAVY)
-SFILL = PatternFill("solid", fgColor=BLUE)
-LFILL = PatternFill("solid", fgColor=LIGHT)
-GFILL = PatternFill("solid", fgColor=GREY)
-INFILL = PatternFill("solid", fgColor="FFF2CC")
-thin = Side(style="thin", color="BFBFBF")
-BOX = Border(left=thin, right=thin, top=thin, bottom=thin)
-WRAP = Alignment(wrap_text=True, vertical="top")
-CENTER = Alignment(horizontal="center", vertical="center", wrap_text=True)
+thin = Side(style="thin", color="BFBFBF"); BOX = Border(left=thin, right=thin, top=thin, bottom=thin)
+WRAP = Alignment(wrap_text=True, vertical="top"); CENTER = Alignment(horizontal="center", vertical="center", wrap_text=True)
+INFILL = PatternFill("solid", fgColor="FFF2CC"); GFILL = PatternFill("solid", fgColor=GREY)
 SEM = {"Verde": "C6EFCE", "Ámbar": "FFEB9C", "Rojo": "FFC7CE", "Sin dato": "E7E6E6"}
 SEMF = {"Verde": "006100", "Ámbar": "9C5700", "Rojo": "9C0006", "Sin dato": "595959"}
 
 wb = Workbook()
-def sheet(name, tab=None):
-    ws = wb.create_sheet(name)
-    ws.sheet_view.showGridLines = False
-    if tab: ws.sheet_properties.tabColor = tab
+def sheet(name, tab):
+    ws = wb.create_sheet(name); ws.sheet_view.showGridLines = False; ws.sheet_properties.tabColor = tab; ws.sheet_view.zoomScale = 90
     return ws
-
-def title(ws, text, sub=None):
-    ws["A1"] = text; ws["A1"].font = font(size=14, bold=True, color=NAVY)
-    if sub: ws["A2"] = sub; ws["A2"].font = font(size=9, italic=True, color="595959")
-
-def header(ws, row, col, names, fill=HFILL, height=30):
+def title(ws, t, sub, tobe=False):
+    ws["A1"] = t; ws["A1"].font = font(size=14, bold=True, color=ORANGE if tobe else NAVY)
+    ws["A2"] = sub; ws["A2"].font = font(italic=True, color="595959")
+def header(ws, row, col, names, fill=NAVY, height=32):
     for i, n in enumerate(names):
         c = ws.cell(row=row, column=col + i, value=n)
-        c.font = font(bold=True, color="FFFFFF"); c.fill = fill; c.alignment = CENTER; c.border = BOX
+        c.font = font(bold=True, color="FFFFFF"); c.fill = PatternFill("solid", fgColor=fill); c.alignment = CENTER; c.border = BOX
     ws.row_dimensions[row].height = height
-
-def put(ws, r, c, v, fmt=None, inp=False, bold=False, wrap=False, color=None, align=None):
+def put(ws, r, c, v, fmt=None, inp=False, bold=False, wrap=False, color=None, align=None, fill=None):
     cell = ws.cell(row=r, column=c, value=v)
-    cell.font = font(bold=bold, color=("0000FF" if inp else (color or "000000")))
-    cell.border = BOX
+    cell.font = font(bold=bold, color=("0000FF" if inp else (color or "000000"))); cell.border = BOX
     if inp: cell.fill = INFILL
+    elif fill: cell.fill = PatternFill("solid", fgColor=fill)
     if fmt: cell.number_format = fmt
     cell.alignment = align or (WRAP if wrap else Alignment(vertical="top"))
     return cell
-
-def widths(ws, ws_w):
-    for i, w in enumerate(ws_w, 1): ws.column_dimensions[L(i)].width = w
-
+def note(ws, r, c, text, span=8, h=None):
+    cell = ws.cell(row=r, column=c, value=text); cell.font = font(italic=True, color="595959"); cell.alignment = WRAP
+    ws.merge_cells(start_row=r, start_column=c, end_row=r, end_column=c + span - 1)
+    if h: ws.row_dimensions[r].height = h
+def widths(ws, w):
+    for i, x in enumerate(w, 1): ws.column_dimensions[L(i)].width = x
 def sem_cf(ws, rng):
     first = rng.split(":")[0].replace("$", "")
-    for k in ["Rojo", "Ámbar", "Verde", "Sin dato"]:
-        ws.conditional_formatting.add(rng, FormulaRule(
-            formula=[f'LEFT({first},{len(k)})="{k}"'],
-            fill=PatternFill("solid", fgColor=SEM[k]), font=Font(name=F, color=SEMF[k], bold=True)))
-
-def src_row(ws, row, col, labels):
+    for k in SEM:
+        ws.conditional_formatting.add(rng, FormulaRule(formula=[f'{first}="{k}"'], fill=PatternFill("solid", fgColor=SEM[k]),
+                                                       font=Font(name=F, color=SEMF[k], bold=True)))
+def colrow(ws, row, col, labels):  # fila de "n.º de columna" para que se lean los BUSCARV
     for i, s in enumerate(labels):
-        c = ws.cell(row=row, column=col + i, value=s)
-        c.font = font(size=8, italic=True, color="595959"); c.alignment = CENTER; c.fill = GFILL; c.border = BOX
-
+        c = ws.cell(row=row, column=col + i, value=s); c.font = font(size=8, color="7F7F7F"); c.alignment = CENTER
 def clean(v):
     if v is None or (isinstance(v, float) and pd.isna(v)) or v is pd.NaT: return None
     if isinstance(v, str):
-        v = v.replace("_x000D_", "").replace("&amp;", "&").strip()
-        return v or None
+        v = v.replace("_x000D_", "").replace("&amp;", "&").strip(); return v or None
     if isinstance(v, pd.Timestamp): return v.to_pydatetime()
     return v
-
 def todate(v):
     v = clean(v)
     if isinstance(v, str):
         try: return dt.datetime.strptime(v, "%d/%m/%Y")
         except ValueError: return v
     return v
+def table(ws, hdr_row, cols, rows, src, tobe_cols=()):
+    """Escribe una tabla: fila de n.º de columna, encabezado y datos."""
+    colrow(ws, hdr_row - 1, 1, [f"col {i+1}" for i in range(len(cols))])
+    header(ws, hdr_row, 1, cols)
+    for j in tobe_cols: ws.cell(row=hdr_row, column=j).fill = PatternFill("solid", fgColor=ORANGE)
+    for k, row in enumerate(rows):
+        for j, v in enumerate(row):
+            v = clean(v) if not isinstance(v, dt.datetime) else v
+            isf = isinstance(v, str) and v.startswith("=")
+            c = put(ws, hdr_row + 1 + k, 1 + j, v, fmt=("dd/mm/yyyy" if isinstance(v, dt.datetime) else None))
+            if isf: c.fill = GFILL
+    ws.freeze_panes = ws.cell(row=hdr_row + 1, column=2)
+    return hdr_row + len(rows)
 
 # =====================================================================
-# Parametros
+# 1. Fuentes como módulos (solo campos existentes)
 # =====================================================================
-P = sheet("Parametros", "7F7F7F")
-title(P, "Parámetros del esquema", "Fuente: PPT Comité Gobierno IA v35 (S5, S6, S8–S11, S15–S18). Celdas amarillas = editables.")
-put(P, 4, 1, "Fecha de corte", bold=True)
-put(P, 4, 2, dt.datetime(2026, 11, 25), fmt="dd/mm/yyyy", inp=True)
-put(P, 4, 3, "Corte de la base Reporte iniciativas IA (recibida el 25/11/2026). Usada para planes vencidos.", wrap=True)
-P.merge_cells("C4:H4")
+order = {c: i for i, c in enumerate(IDS)}
 
-DIMS = [
-    ("RAF-IA-01", "Gobierno de riesgos IA", "Shadow IA, brechas críticas, residual alto/crítico, cambios sin reevaluación", "Nuevo", 0, "1–2", 3, 4, "AI Risk Officer"),
-    ("RAF-IA-02", "Legal / Ley IA", "Incumplimientos confirmados y obligaciones de riesgo alto sin evidencia", "Nuevo", 0, "1", 2, 2, "Legal"),
-    ("RAF-IA-03", "Ciber / Privacidad", "Vulnerabilidades, incidentes vector IA, obsolescencia, datos personales", "Heredado + 1 nuevo", 2, "3", 4, 4, "Ciberseguridad (Cyber Risk)"),
-    ("RAF-IA-04", "Operativo y Resiliencia", "Pérdidas/provisiones IA y disponibilidad", "Heredado", 2, "3", 4, 2, "RNF"),
-    ("RAF-IA-05", "Terceros", "Proveedores alto riesgo evaluados y con planes, concentración", "Heredado + 1 nuevo", 2, "3–5", 6, 3, "Terceros"),
-    ("RAF-IA-06", "Riesgo de modelo", "Alucinaciones, toxicidad, robustez, deterioro", "Nuevo", 2, "3", 4, 4, "MRM"),
-]
-r0 = 7
-put(P, r0 - 1, 1, "1. Dimensiones y umbrales de cupo (S8)", bold=True, color=NAVY)
-header(P, r0, 1, ["Orden", "Código", "Dimensión", "Qué vigila", "Origen", "Apetito (hasta)", "Ámbar", "Límite (desde)", "N.º controles de apetito", "Dueño (S12)", "Casos en rojo fuera de este archivo"])
-DIM_ROW = {}
-for i, d in enumerate(DIMS):
-    r = r0 + 1 + i; DIM_ROW[d[0]] = r
-    put(P, r, 1, i + 1); put(P, r, 2, d[0], bold=True); put(P, r, 3, d[1]); put(P, r, 4, d[2], wrap=True)
-    put(P, r, 5, d[3]); put(P, r, 6, d[4]); put(P, r, 7, d[5]); put(P, r, 8, d[6])
-    put(P, r, 9, f'=COUNTIF($B$18:$B$36,B{r})'); put(P, r, 10, d[8]); put(P, r, 11, 0, inp=True)
-DR1, DR2 = r0 + 1, r0 + 6   # 8..13
-put(P, 14, 1, "Casos en rojo fuera de este archivo: n.º de iniciativas materiales en producción con rojo en la dimensión (cartera completa). Hoy 0 porque el ejemplo solo tiene 2 iniciativas [Por completar].", wrap=True, color="595959")
-P.merge_cells("A14:K14"); P.row_dimensions[14].height = 24
-
-# Métricas = controles de apetito
-MET = [
-    # code, dim, nombre, origen, verde, ambar, rojo, sentido, a_desde, r_desde, unidad, como_hoy
-    ("GOB-01", "RAF-IA-01", "IA en uso sin registro, dueño o aprobación (Shadow IA)", "Propio IA", "0", "—", "≥1", "Menor es mejor", None, 1, "n.º", "Parcial: registro y PO del Playbook; falta aprobación"),
-    ("GOB-02", "RAF-IA-01", "Brechas críticas abiertas", "Propio IA", "0 abiertas", "≥1 en plazo", "≥1 vencida", "Categórico", None, None, "estado", "Proxy: planes de riesgos Alto/Crítico (Detalle planes)"),
-    ("GOB-03", "RAF-IA-01", "Riesgo residual alto o crítico", "Propio IA", "Bajo/medio", "Alto", "Crítico", "Categórico", None, None, "estado", "Calculado: peor riesgo residual (Detalle riesgos)"),
-    ("GOB-04", "RAF-IA-01", "Cambios materiales sin reevaluación", "Propio IA", "0", "—", "≥1", "Menor es mejor", None, 1, "n.º", "Sin dato: no hay registro de cambios"),
-    ("LEG-01", "RAF-IA-02", "Incumplimiento legal confirmado", "Propio IA", "0", "—", "≥1", "Menor es mejor", None, 1, "n.º", "Sin dato: lo confirma Legal"),
-    ("LEG-02", "RAF-IA-02", "Obligaciones de riesgo alto sin evidencia", "Propio IA", "Cumple todas", "—", "Falta ≥1", "Menor es mejor", None, 1, "n.º", "Sin dato: no hay checklist de obligaciones"),
-    ("CYB-01", "RAF-IA-03", "Vulnerabilidades AC >30 d por activo IA", "Heredado (vig. 20)", "<2%", "2–<5%", "≥5%", "Menor es mejor", 0.02, 0.05, "%", "Sin dato: no hay inventario de activos IA"),
-    ("CYB-02", "RAF-IA-03", "Incidentes significativos con vector IA", "Heredado (vig. 21)", "0", "—", "≥1", "Menor es mejor", None, 1, "n.º", "Sin dato: base de incidentes sin etiqueta IA"),
-    ("CYB-03", "RAF-IA-03", "Componentes IA obsoletos", "Heredado (vig. 19)", "<5%", "5–<10%", "≥10%", "Menor es mejor", 0.05, 0.10, "%", "Sin dato"),
-    ("CYB-04", "RAF-IA-03", "Datos personales sin base legal ni evaluación de privacidad", "Propio IA", "Con respaldo", "En trámite con plan", "Sin respaldo", "Categórico", None, None, "estado", "Sin dato"),
-    ("OPS-01", "RAF-IA-04", "Pérdidas operativas por eventos IA", "Heredado (vig. 16)", "<1,1%", "1,1–<1,3%", "≥1,3%", "Menor es mejor", 0.011, 0.013, "%", "Sin dato: eventos sin etiqueta IA; denominador por confirmar"),
-    ("OPS-02", "RAF-IA-04", "Disponibilidad de servicios IA críticos", "Heredado (vig. 17)", ">99,5%", "99,0–99,5%", "≤99,0%", "Mayor es mejor", 0.995, 0.99, "%", "Sin dato"),
-    ("TER-01", "RAF-IA-05", "Proveedores IA alto riesgo evaluados en 12 m", "Heredado (vig. 22)", "100%", "95–<100%", "<95%", "Mayor es mejor", 1.0, 0.95, "%", "Sin dato: no hay proveedor por iniciativa"),
-    ("TER-02", "RAF-IA-05", "Proveedores IA con riesgos AC sin plan", "Heredado (vig. 22)", "0", "—", "≥1", "Menor es mejor", None, 1, "n.º", "Sin dato"),
-    ("TER-03", "RAF-IA-05", "Concentración en un proveedor o modelo", "Propio IA", "≤2", "3–5", "≥6", "Menor es mejor", 3, 6, "n.º", "Sin dato"),
-    ("MRM-01", "RAF-IA-06", "Alucinaciones financieras materiales", "Propio IA", "<0,25%", "0,25–<0,50%", "≥0,50%", "Menor es mejor", 0.0025, 0.005, "%", "Sin dato: resultados de pruebas MRM"),
-    ("MRM-02", "RAF-IA-06", "Respuestas tóxicas", "Propio IA", "<0,20%", "0,20–<0,50%", "≥0,50%", "Menor es mejor", 0.002, 0.005, "%", "Sin dato"),
-    ("MRM-03", "RAF-IA-06", "Fallas ante pruebas adversariales", "Propio IA", "<1,0%", "1,0–<2,0%", "≥2,0%", "Menor es mejor", 0.01, 0.02, "%", "Sin dato"),
-    ("MRM-04", "RAF-IA-06", "Deterioro del desempeño vs. validación", "Propio IA", "<10%", "10–<15%", "≥15%", "Menor es mejor", 0.10, 0.15, "%", "Sin dato"),
-]
-put(P, 16, 1, "2. Controles de apetito = 19 métricas (S9–S11, S15–S17). Un rojo envía la iniciativa a la ruta del apetito.", bold=True, color=NAVY)
-header(P, 17, 1, ["Código", "Cód. dimensión", "Dimensión", "Control de apetito (métrica)", "Origen", "Verde", "Ámbar", "Rojo",
-                  "Regla de cálculo", "Ámbar desde", "Rojo desde", "Unidad", "Cómo se obtiene hoy", "Dueño"])
-MET_ROW = {}
-for i, m in enumerate(MET):
-    r = 18 + i; MET_ROW[m[0]] = r
-    put(P, r, 1, m[0], bold=True); put(P, r, 2, m[1])
-    put(P, r, 3, f'=INDEX($C${DR1}:$C${DR2},MATCH(B{r},$B${DR1}:$B${DR2},0))')
-    put(P, r, 4, m[2], wrap=True); put(P, r, 5, m[3]); put(P, r, 6, m[4]); put(P, r, 7, m[5]); put(P, r, 8, m[6])
-    put(P, r, 9, m[7])
-    fmt = "0.00%" if m[10] == "%" else "0"
-    put(P, r, 10, m[8], fmt=fmt); put(P, r, 11, m[9], fmt=fmt); put(P, r, 12, m[10]); put(P, r, 13, m[11], wrap=True)
-    put(P, r, 14, f'=INDEX($J${DR1}:$J${DR2},MATCH(B{r},$B${DR1}:$B${DR2},0))')
-M1, M2 = 18, 36
-put(P, 37, 1, "Regla: Menor es mejor → Rojo si valor ≥ 'Rojo desde'; Ámbar si ≥ 'Ámbar desde'. Mayor es mejor → Rojo si valor < 'Rojo desde'; Ámbar si < 'Ámbar desde'. Categórico → la especialidad registra Verde/Ámbar/Rojo. OPS-02 y TER-01: límites exactos por confirmar (S10, S17).", wrap=True, color="595959")
-P.merge_cells("A37:N37"); P.row_dimensions[37].height = 26
-
-TAX = [("Ciberseguridad", "RAF-IA-03"), ("Seguridad de Información (excluye Ciberseguridad)", "RAF-IA-03"),
-       ("Modelo", "RAF-IA-06"), ("Legal", "RAF-IA-02"), ("Cumplimiento", "RAF-IA-02"),
-       ("Procesamiento y ejecución de operaciones", "RAF-IA-04"), ("Tecnología", "RAF-IA-04"),
-       ("Continuidad del negocio", "RAF-IA-04"), ("Fraude externo", "RAF-IA-04"), ("Fraude interno", "RAF-IA-04"), ("Laboral", "RAF-IA-04")]
-put(P, 39, 1, "3. Taxonomía RNF → dimensión (ubica los controles de la evaluación). Propuesta por validar.", bold=True, color=NAVY)
-header(P, 40, 1, ["Taxonomía (Detalle riesgos)", "Cód. dimensión", "Dimensión", "Estado"])
-for i, (t, d) in enumerate(TAX):
-    r = 41 + i
-    put(P, r, 1, t); put(P, r, 2, d, inp=True)
-    put(P, r, 3, f'=INDEX($C${DR1}:$C${DR2},MATCH(B{r},$B${DR1}:$B${DR2},0))'); put(P, r, 4, "Propuesta [Por confirmar]")
-T1, T2 = 41, 51
-put(P, 52, 1, "Gobierno de riesgos IA y Terceros no tienen taxonomía RNF equivalente: hoy solo reciben controles de apetito.", color="595959")
-P.merge_cells("A52:D52")
-
-RES = [("Bajo", "Verde", 1), ("Moderado", "Verde", 2), ("Relevante", "Verde", 3), ("Alto", "Ámbar", 4), ("Crítico", "Rojo", 5)]
-put(P, 54, 1, "4. Riesgo residual → semáforo GOB-03 (S15: bajo/medio verde, alto ámbar, crítico rojo)", bold=True, color=NAVY)
-header(P, 55, 1, ["Riesgo residual", "Semáforo GOB-03", "Orden", "Nota"])
-for i, (a, b, o) in enumerate(RES):
-    r = 56 + i
-    put(P, r, 1, a); put(P, r, 2, b, inp=True); put(P, r, 3, o)
-    put(P, r, 4, "Relevante no está en la PPT: se asume Verde [Por confirmar]" if a == "Relevante" else "")
-R1, R2 = 56, 60
-
-put(P, 62, 1, "5. Tier AIR Team (Playbook) → Nivel de triaje", bold=True, color=NAVY)
-header(P, 63, 1, ["TierAIRiskTeam", "Nivel", "Nota"])
-for i in range(5):
-    r = 64 + i
-    put(P, r, 1, f"t{i+1}"); put(P, r, 2, f"N{i+1}", inp=True); put(P, r, 3, "Equivalencia [Por confirmar]")
-TI1, TI2 = 64, 68
-
-NIV = [("N1", "Material", "Sí", "Reforzada", "25–30", "Agente que ejecuta pagos y transferencias"),
-       ("N2", "Material", "Sí", "Estándar", "20–25", "Chatbot de consultas de clientes"),
-       ("N3", "Material", "Sí", "Estándar", "15–20", "Resumen automático de reclamos"),
-       ("N4", "No material", "No", "Ágil", "10–15", "Clasificador de tickets internos"),
-       ("N5", "No material", "No", "Ágil", "hasta 10", "Asistente de redacción de correos"),
-       ("Sin triaje", "Por confirmar", "Por confirmar", "Por confirmar", "Por confirmar", "Sin Tier en el Playbook")]
-put(P, 70, 1, "6. Ruta de atención por nivel (S6, S18)", bold=True, color=NAVY)
-header(P, 71, 1, ["Nivel", "Materialidad", "¿Cuenta para el apetito?", "Ruta de atención", "SLA G1→G3 (d.h.)", "Ejemplo (S18)"])
-for i, n in enumerate(NIV):
-    r = 72 + i
-    for j, v in enumerate(n): put(P, r, 1 + j, v)
-NV1, NV2 = 72, 77
-
-AUT = [("Todo verde", "Autonomías vigentes de RNF", "Sin instancias nuevas del RAF"),
-       ("Algún ámbar, ningún rojo", "Gerencia Owner + Gerencia de Riesgos + opinión AI Risk Team", "El ámbar lleva fecha de cierre"),
-       ("Rojo y la dimensión queda bajo el límite", "Comité de Riesgo No Financiero Corp", "+ AI Risk Team y condiciones"),
-       ("Rojo y la dimensión llega al límite", "CAR", "Se excede el apetito; Directorio informado"),
-       ("N4–N5", "Autonomías vigentes de RNF", "No usan cupo"),
-       ("Uso indebido (Ley IA)", "STOP", "Sin excepción, fuera de rutas")]
-put(P, 79, 1, "7. Ruta de autonomía: quién decide (S6, S7). Con varios rojos manda la instancia más exigente.", bold=True, color=NAVY)
-header(P, 80, 1, ["Resultado de controles de apetito", "Instancia que aprueba", "Condición"])
-for i, a in enumerate(AUT):
-    for j, v in enumerate(a): put(P, 81 + i, 1 + j, v, wrap=True)
-
-put(P, 88, 1, "8. Estados que cuentan como producción (S8)", bold=True, color=NAVY)
-header(P, 89, 1, ["Estado (Reporte)"])
-put(P, 90, 1, "5. Despliegue", inp=True); put(P, 91, 1, "6. Captura de valor", inp=True)
-widths(P, [16, 14, 22, 40, 16, 12, 12, 12, 14, 12, 12, 9, 38, 16])
-
-# =====================================================================
-# BD_Iniciativas
-# =====================================================================
-ini = rep["Iniciativas Playbook"]
-I = sheet("BD_Iniciativas", "2E75B6")
-title(I, "BD_Iniciativas · ficha de cada iniciativa", "Datos de 'Reporte iniciativas IA' (hoja Iniciativas Playbook) + Playbook 20.11 (IniciativasVistaActual), cruzados por código limpio. Columnas grises = fórmulas.")
-IC = ["Código", "Nombre iniciativa", "Descripción", "Estado", "Tipo de solución", "Empresa", "Tipo de usuario", "Categoría IA",
-      "Herramienta", "Fase en Playbook", "Product Owner", "Tier AIR Team", "Nivel (ingreso manual)", "Nivel N1–N5", "Materialidad",
-      "¿En producción?", "N.º evaluaciones", "Evaluaciones finalizadas", "N.º riesgos", "Peor riesgo residual", "Planes en curso",
-      "Controles de evaluación", "Controles de apetito", "Aprobación de la iniciativa"]
-SRC = ["Reporte", "Reporte", "Reporte", "Reporte", "Reporte", "Playbook", "Playbook", "Playbook", "Playbook", "Playbook", "Playbook", "Playbook",
-       "Ingreso", "Fórmula", "Fórmula", "Fórmula", "Fórmula", "Fórmula", "Fórmula", "Fórmula", "Fórmula", "Fórmula", "Fórmula", "Ingreso"]
-src_row(I, 3, 1, SRC); header(I, 4, 1, IC)
+# BD_Playbook
+PB = sheet("BD_Playbook", BLUE)
+title(PB, "BD_Playbook · inventario de iniciativas (as is)", "Fuente: Playbook Iniciativas IA (20.11.2026) › IniciativasVistaActual. Solo las 2 iniciativas del ejemplo. Col 1 limpia el código (quita saltos de línea) para poder unir.")
+pcols = ["Código limpio", "Código (original)", "Nombre de la iniciativa", "Empresa", "Tipo de Usuarios", "Categoría IA", "HerramientaUsuario", "TierAIRiskTeam", "Nombre PO", "EstadoRegistroValor"]
+prow = []
 for k, cod in enumerate(IDS):
-    r = 5 + k
-    a = ini[ini["Código"] == cod].iloc[0]
-    b = pb[pb.cod == cod].iloc[0]
-    herr = clean(b["HerramientaUsuario"])
-    if herr: herr = re.split(r"\s\(\*Nota", herr)[0].strip()
-    vals = [cod, clean(a["Nombre Iniciativa"]), clean(a["Descripción Iniciativa"]), clean(a["Estado"]), clean(a["Tipo de solución"]),
-            clean(b["Empresa"]), clean(b["Tipo de Usuarios"]), clean(b["Categoría IA"]) or "Sin dato", herr or "Sin dato",
-            clean(b["EstadoRegistroValor"]), clean(b["Nombre PO"]) or "Sin dato", clean(b["TierAIRiskTeam"])]
-    for j, v in enumerate(vals): put(I, r, 1 + j, v, wrap=(j == 2))
-    put(I, r, 13, None, inp=True)
-    put(I, r, 14, f'=IF(M{r}<>"",M{r},IF(L{r}="","Sin triaje",IFERROR(INDEX(Parametros!$B${TI1}:$B${TI2},MATCH(L{r},Parametros!$A${TI1}:$A${TI2},0)),"Sin triaje")))')
-    put(I, r, 15, f'=IFERROR(INDEX(Parametros!$B${NV1}:$B${NV2},MATCH(N{r},Parametros!$A${NV1}:$A${NV2},0)),"Por confirmar")')
-    put(I, r, 16, f'=IF(COUNTIF(Parametros!$A$90:$A$91,D{r})>0,"Sí","No")')
-    put(I, r, 17, f'=COUNTIF(BD_Evaluaciones!$B:$B,A{r})')
-    put(I, r, 18, f'=COUNTIFS(BD_Evaluaciones!$B:$B,A{r},BD_Evaluaciones!$J:$J,"Finalizado")')
-    put(I, r, 19, f'=COUNTIF(BD_Riesgos!$B:$B,A{r})')
-    put(I, r, 20, f'=IF(S{r}=0,"Sin riesgos",INDEX(Parametros!$A${R1}:$A${R2},MAX(' + ",".join(
-        f'IF(COUNTIFS(BD_Riesgos!$B:$B,A{r},BD_Riesgos!$H:$H,Parametros!$A${R1+i})>0,{i+1},0)' for i in range(5)) + ")))")
-    put(I, r, 21, f'=COUNTIFS(BD_Planes!$B:$B,A{r},BD_Planes!$K:$K,"En curso")')
-    put(I, r, 22, f'=COUNTIFS(BD_Controles!$B:$B,A{r},BD_Controles!$C:$C,"No")')
-    put(I, r, 23, f'=COUNTIFS(BD_Controles!$B:$B,A{r},BD_Controles!$C:$C,"Sí")')
-    put(I, r, 24, None, inp=True)
-    for c in range(14, 24):
-        if c != 24: I.cell(row=r, column=c).fill = GFILL
-    I.row_dimensions[r].height = 60
-dv = DataValidation(type="list", formula1='"N1,N2,N3,N4,N5"', allow_blank=True); I.add_data_validation(dv); dv.add("M5:M104")
-dv2 = DataValidation(type="list", formula1='"Sí,No"', allow_blank=True); I.add_data_validation(dv2); dv2.add("X5:X104")
-widths(I, [11, 26, 40, 13, 16, 10, 13, 13, 16, 11, 18, 9, 11, 10, 12, 10, 10, 11, 9, 11, 9, 11, 10, 12])
-I.freeze_panes = "B5"
+    b = pbk[pbk.cod == cod].iloc[0]; r = 5 + k
+    prow.append([f"=TRIM(CLEAN(B{r}))", b["Código"], b["Nombre de la iniciativa"], b["Empresa"], b["Tipo de Usuarios"], b["Categoría IA"],
+                 b["HerramientaUsuario"], b["TierAIRiskTeam"], b["Nombre PO"], b["EstadoRegistroValor"]])
+PB_LAST = table(PB, 4, pcols, prow, "Playbook")
+for r in range(5, PB_LAST + 1): PB.cell(row=r, column=2).alignment = Alignment(wrap_text=False, vertical="top")
+widths(PB, [12, 12, 30, 10, 14, 14, 40, 11, 20, 14])
 
-# =====================================================================
+# BD_Iniciativas (Reporte + campos traídos del Playbook con BUSCARV)
+ini = rep["Iniciativas Playbook"]
+I = sheet("BD_Iniciativas", BLUE)
+title(I, "BD_Iniciativas · ficha de la iniciativa (as is)", "Col 1–5: Reporte iniciativas IA › Iniciativas Playbook. Col 6–11: se traen de BD_Playbook con BUSCARV por el código.")
+icols = ["Código", "Nombre Iniciativa", "Descripción Iniciativa", "Estado", "Tipo de solución",
+         "Empresa", "Tipo de Usuarios", "Categoría IA", "HerramientaUsuario", "TierAIRiskTeam", "Nombre PO"]
+def vpb(r, n): return f'=IF(VLOOKUP($A{r},BD_Playbook!$A:$J,{n},FALSE)="","(vacío)",VLOOKUP($A{r},BD_Playbook!$A:$J,{n},FALSE))'
+irow = []
+for k, cod in enumerate(IDS):
+    a = ini[ini["Código"] == cod].iloc[0]; r = 5 + k
+    irow.append([cod, a["Nombre Iniciativa"], a["Descripción Iniciativa"], a["Estado"], a["Tipo de solución"],
+                 vpb(r, 4), vpb(r, 5), vpb(r, 6), vpb(r, 7), vpb(r, 8), vpb(r, 9)])
+I_LAST = table(I, 4, icols, irow, "Reporte")
+for r in range(5, I_LAST + 1):
+    I.row_dimensions[r].height = 60; I.cell(row=r, column=3).alignment = WRAP; I.cell(row=r, column=9).alignment = WRAP
+widths(I, [11, 26, 42, 13, 18, 10, 13, 13, 30, 11, 20])
+
 # BD_Evaluaciones
-# =====================================================================
 ev = rep["Detalle evaluaciones"]; ev = ev[ev["ID IA"].isin(IDS)].copy()
-ev["_o"] = ev["ID IA"].map({c: i for i, c in enumerate(IDS)}); ev = ev.sort_values(["_o", "FechaCreacion"])
-E = sheet("BD_Evaluaciones", "2E75B6")
-title(E, "BD_Evaluaciones · cuestionarios de evaluación de riesgos", "Fuente: Reporte iniciativas IA › Detalle evaluaciones (filtrado a las 2 iniciativas del ejemplo).")
-EC = ["IDCuestionario", "ID IA", "Equipo evaluador", "Nombre iniciativa", "Descripción", "Gestor", "Consultor", "Fecha creación", "Unidad responsable", "Estado", "Fecha inicio", "Fecha fin", "N.º riesgos"]
-src_row(E, 3, 1, ["Reporte"] * 12 + ["Fórmula"]); header(E, 4, 1, EC)
-for k, (_, x) in enumerate(ev.iterrows()):
-    r = 5 + k
-    vals = [str(x["IDCuestionario"]), x["ID IA"], x["Equipo evaluador"], x["NombreIniciativa"], x["Descripcion"], x["Gestor"], x["Consultor"],
-            x["FechaCreacion"], x["UnidadResponsable"], x["Estado"], x["Fecha Inicio"], x["Fecha Fin"]]
-    for j, v in enumerate(vals):
-        v = todate(v)
-        put(E, r, 1 + j, v, fmt=("dd/mm/yyyy" if isinstance(v, dt.datetime) else None), wrap=(j == 4))
-    put(E, r, 13, f'=COUNTIF(BD_Riesgos!$A:$A,A{r})').fill = GFILL
-    E.row_dimensions[r].height = 45
-widths(E, [12, 11, 12, 26, 50, 18, 18, 11, 24, 11, 11, 11, 9]); E.freeze_panes = "C5"
+ev["_o"] = ev["ID IA"].map(order); ev = ev.sort_values(["_o", "FechaCreacion"])
+E = sheet("BD_Evaluaciones", BLUE)
+title(E, "BD_Evaluaciones · cuestionarios de evaluación (as is)", "Fuente: Reporte iniciativas IA › Detalle evaluaciones. Llave: IDCuestionario. Se une a la iniciativa por ID IA.")
+ecols = ["IDCuestionario", "ID IA", "Equipo evaluador", "NombreIniciativa", "Gestor", "Consultor", "FechaCreacion", "UnidadResponsable", "Estado", "Fecha Inicio", "Fecha Fin"]
+erow = [[str(x["IDCuestionario"]), x["ID IA"], x["Equipo evaluador"], x["NombreIniciativa"], x["Gestor"], x["Consultor"], todate(x["FechaCreacion"]),
+         x["UnidadResponsable"], x["Estado"], todate(x["Fecha Inicio"]), todate(x["Fecha Fin"])] for _, x in ev.iterrows()]
+E_LAST = table(E, 4, ecols, erow, "Reporte")
+note(E, E_LAST + 2, 1, "Se omite la columna 'Descripcion' (texto largo) para facilitar la lectura; está en la base original.", 8)
+widths(E, [13, 11, 12, 30, 20, 20, 11, 26, 11, 11, 11])
 
-# =====================================================================
 # BD_Riesgos
-# =====================================================================
 rk = rep["Detalle riesgos"]; rk = rk[rk["ID IA"].isin(IDS)].copy()
-rk["_o"] = rk["ID IA"].map({c: i for i, c in enumerate(IDS)})
-rk["_d"] = rk["Taxonomía"].map(dict(TAX)); rk = rk.sort_values(["_o", "_d", "ID Riesgo"])
-Rk = sheet("BD_Riesgos", "2E75B6")
-title(Rk, "BD_Riesgos · riesgos identificados en la evaluación", "Fuente: Reporte iniciativas IA › Detalle riesgos. La dimensión se asigna por la taxonomía (Parametros, tabla 3).")
-RC = ["IdCuestionario", "ID IA", "Equipo evaluador", "Estado cuestionario", "ID Riesgo", "Descripción riesgo", "Taxonomía", "Riesgo residual",
-      "Exposición residual (S/)", "Cód. dimensión", "Dimensión", "Semáforo residual (GOB-03)", "N.º controles", "N.º planes"]
-src_row(Rk, 3, 1, ["Reporte"] * 9 + ["Fórmula"] * 5); header(Rk, 4, 1, RC)
+rk["_o"] = rk["ID IA"].map(order); rk = rk.sort_values(["_o", "ID Riesgo"])
+R = sheet("BD_Riesgos", BLUE)
+title(R, "BD_Riesgos · riesgos de la evaluación (as is)", "Fuente: Reporte iniciativas IA › Detalle riesgos. Col 1 = ID Riesgo para que los controles lo busquen con BUSCARV. Col 10 trae el estado de la evaluación por IdCuestionario.")
+rcols = ["ID Riesgo", "IdCuestionario", "ID IA", "Equipo evaluador", "Nombre Iniciativa", "Descripción riesgo", "Taxonomía", "Riesgo residual", "Exposición residual (S/)", "Estado de la evaluación"]
+rrow = []
 for k, (_, x) in enumerate(rk.iterrows()):
     r = 5 + k
-    vals = [str(x["IdCuestionario"]), x["ID IA"], x["Equipo evaluador"], x["Estado"], x["ID Riesgo"], clean(x["Descripción riesgo"]),
-            x["Taxonomía"], x["Riesgo residual"], x["Exposición residual"]]
-    for j, v in enumerate(vals): put(Rk, r, 1 + j, v, fmt=("#,##0" if j == 8 else None), wrap=(j == 5))
-    for c, f in [(10, f'=IFERROR(INDEX(Parametros!$B${T1}:$B${T2},MATCH(G{r},Parametros!$A${T1}:$A${T2},0)),"Sin mapeo")'),
-                 (11, f'=IFERROR(INDEX(Parametros!$C${DR1}:$C${DR2},MATCH(J{r},Parametros!$B${DR1}:$B${DR2},0)),"Sin mapeo")'),
-                 (12, f'=IFERROR(INDEX(Parametros!$B${R1}:$B${R2},MATCH(H{r},Parametros!$A${R1}:$A${R2},0)),"Sin dato")'),
-                 (13, f'=COUNTIF(BD_Controles!$F:$F,E{r})'),
-                 (14, f'=COUNTIF(BD_Planes!$D:$D,E{r})')]:
-        put(Rk, r, c, f).fill = GFILL
-    Rk.row_dimensions[r].height = 48
-sem_cf(Rk, f"L5:L{4+len(rk)}")
-widths(Rk, [11, 10, 11, 11, 12, 60, 22, 10, 12, 11, 18, 12, 9, 8]); Rk.freeze_panes = "C5"
-RK_LAST = 4 + len(rk)
+    rrow.append([x["ID Riesgo"], str(x["IdCuestionario"]), x["ID IA"], x["Equipo evaluador"], x["Nombre Iniciativa"], x["Descripción riesgo"],
+                 x["Taxonomía"], x["Riesgo residual"], x["Exposición residual"], f"=VLOOKUP(B{r},BD_Evaluaciones!$A:$K,9,FALSE)"])
+R_LAST = table(R, 4, rcols, rrow, "Reporte")
+for r in range(5, R_LAST + 1):
+    R.cell(row=r, column=6).alignment = WRAP; R.cell(row=r, column=9).number_format = "#,##0"; R.row_dimensions[r].height = 45
+widths(R, [12, 12, 10, 11, 24, 60, 22, 10, 12, 12])
 
-# =====================================================================
 # BD_Planes
-# =====================================================================
 pl = rep["Detalle planes"]; pl = pl[pl["ID IA"].isin(IDS)].copy()
-pl["_o"] = pl["ID IA"].map({c: i for i, c in enumerate(IDS)}); pl = pl.sort_values(["_o", "ID Riesgo", "ID Plan"])
-Pl = sheet("BD_Planes", "2E75B6")
-title(Pl, "BD_Planes · planes de acción por riesgo", "Fuente: Reporte iniciativas IA › Detalle planes (1 fila = plan × riesgo). Las 3 últimas columnas arman el proxy de GOB-02.")
-PC = ["IdCuestionario", "ID IA", "ID Plan", "ID Riesgo", "Riesgo residual", "Descripción del plan", "Unidad responsable", "Responsable",
-      "Fin original", "Fin actualizado", "Estado ejecución", "Estado aprobación", "¿Riesgo Alto/Crítico?", "¿Vencido al corte?", "Brecha crítica (proxy)"]
-src_row(Pl, 3, 1, ["Reporte"] * 12 + ["Fórmula"] * 3); header(Pl, 4, 1, PC)
-for k, (_, x) in enumerate(pl.iterrows()):
-    r = 5 + k
-    vals = [str(x["IdCuestionario"]), x["ID IA"], x["ID Plan"], x["ID Riesgo"], x["Riesgo Residual"], clean(x["Descripción general del plan"]),
-            x["Unidad responsable del plan"], x["Responsable del plan de acción"], todate(x["Fecha de fin original"]), todate(x["Fecha de fin actualizado"]),
-            x["Estado de ejecución del plan de acción"], x["Estado de aprobación del plan de acción"]]
-    for j, v in enumerate(vals): put(Pl, r, 1 + j, clean(v) if not isinstance(v, dt.datetime) else v, fmt=("dd/mm/yyyy" if j in (8, 9) else None))
-    put(Pl, r, 13, f'=IF(OR(E{r}="Alto",E{r}="Crítico"),"Sí","No")').fill = GFILL
-    put(Pl, r, 14, f'=IF(AND(K{r}="En curso",J{r}<Parametros!$B$4),"Sí","No")').fill = GFILL
-    put(Pl, r, 15, f'=IF(M{r}="No","No aplica",IF(N{r}="Sí","Vencida","En plazo"))').fill = GFILL
-widths(Pl, [11, 10, 13, 12, 10, 50, 22, 22, 11, 11, 10, 10, 10, 10, 12]); Pl.freeze_panes = "D5"
+pl["_o"] = pl["ID IA"].map(order); pl = pl.sort_values(["_o", "ID Riesgo", "ID Plan"])
+P = sheet("BD_Planes", BLUE)
+title(P, "BD_Planes · planes de acción (as is)", "Fuente: Reporte iniciativas IA › Detalle planes. 1 fila = plan × riesgo. Se une al riesgo por IdCuestionario + ID Riesgo.")
+pcols2 = ["ID Plan", "IdCuestionario", "ID IA", "ID Riesgo", "Riesgo Residual", "Descripción general del plan", "Responsable del plan de acción",
+          "Fecha de fin original", "Fecha de fin actualizado", "Estado de ejecución", "Estado de aprobación"]
+prow2 = [[x["ID Plan"], str(x["IdCuestionario"]), x["ID IA"], x["ID Riesgo"], x["Riesgo Residual"], x["Descripción general del plan"],
+          x["Responsable del plan de acción"], todate(x["Fecha de fin original"]), todate(x["Fecha de fin actualizado"]),
+          x["Estado de ejecución del plan de acción"], x["Estado de aprobación del plan de acción"]] for _, x in pl.iterrows()]
+P_LAST = table(P, 4, pcols2, prow2, "Reporte")
+widths(P, [13, 12, 10, 12, 10, 55, 24, 11, 11, 11, 11])
 
-# =====================================================================
-# BD_Controles (evaluación RNF + controles de apetito)
-# =====================================================================
+# BD_Controles
 ct = rep["Detalle controles"]; ct = ct[ct["ID Riesgo"].isin(rk["ID Riesgo"])].copy()
-riskmap = rk.drop_duplicates("ID Riesgo").set_index("ID Riesgo")
-ct["ID IA"] = ct["ID Riesgo"].map(riskmap["ID IA"]); ct["_d"] = ct["ID Riesgo"].map(riskmap["_d"])
-rows = []
-for cod in IDS:
-    for d in [x[0] for x in DIMS]:
-        for m in MET:
-            if m[1] == d: rows.append(("A", cod, m))
-        sub = ct[(ct["ID IA"] == cod) & (ct["_d"] == d)].sort_values(["ID Riesgo", "ID Control"])
-        for _, x in sub.iterrows(): rows.append(("R", cod, x))
-C = sheet("BD_Controles", "C00000")
-title(C, "BD_Controles · controles de la evaluación por dimensión (incluye los controles de apetito)",
-      "Controles de evaluación: Reporte › Detalle controles. Controles de apetito: las 19 métricas de la PPT v35, una fila por iniciativa. Amarillo = lo registra la especialidad.")
-CC = ["N.º", "ID IA", "¿Métrica de apetito?", "Código métrica", "Equipo evaluador", "ID Riesgo", "ID Control", "Control", "Categoría", "Naturaleza", "Tipo",
-      "Taxonomía del riesgo", "Cód. dimensión", "Dimensión", "Regla de cálculo", "Ámbar desde", "Rojo desde", "Valor medido",
-      "Resultado (ingreso)", "Semáforo", "Estado del dato", "Dueño / fuente", "Responsable del control (RACI)", "Rojos de apetito (acumulado)"]
-src_row(C, 3, 1, ["Fórmula", "Dato", "Dato", "Dato", "Reporte", "Reporte", "Reporte/Fórmula", "Reporte/Parámetro", "Reporte", "Reporte", "Reporte",
-                  "Fórmula", "Fórmula", "Fórmula", "Parámetro", "Parámetro", "Parámetro", "Ingreso/Fórmula", "Ingreso", "Fórmula", "Fórmula", "Parámetro", "Ingreso", "Fórmula"])
-header(C, 4, 1, CC)
-PM = lambda col, r: f'INDEX(Parametros!${col}${M1}:${col}${M2},MATCH(D{r},Parametros!$A${M1}:$A${M2},0))'
-for k, (t, cod, x) in enumerate(rows):
+rmap = rk.drop_duplicates("ID Riesgo").set_index("ID Riesgo")
+ct["ID IA"] = ct["ID Riesgo"].map(rmap["ID IA"]); ct["_o"] = ct["ID IA"].map(order)
+ct = ct.sort_values(["_o", "ID Riesgo", "ID Control"])
+C = sheet("BD_Controles", BLUE)
+title(C, "BD_Controles · controles de la evaluación (as is)", "Fuente: Reporte iniciativas IA › Detalle controles (col 1–8). La base no trae ID IA: col 9–11 se traen de BD_Riesgos con BUSCARV por ID Riesgo.")
+ccols = ["ID Control", "ID Riesgo", "Equipo evaluador", "Categoría", "Descripción", "Naturaleza del control", "Tipo de control", "¿Qué mitiga?",
+         "ID IA", "Taxonomía del riesgo", "Riesgo residual"]
+crow = []
+for k, (_, x) in enumerate(ct.iterrows()):
     r = 5 + k
-    put(C, r, 1, f'=ROW()-4').fill = GFILL
-    put(C, r, 2, cod if t == "A" else f'=IFERROR(INDEX(BD_Riesgos!$B$5:$B${RK_LAST},MATCH(F{r},BD_Riesgos!$E$5:$E${RK_LAST},0)),"Sin riesgo")')
-    put(C, r, 3, "Sí" if t == "A" else "No", bold=(t == "A"))
-    if t == "A":
-        m = x
-        put(C, r, 4, m[0], bold=True); put(C, r, 5, "Especialidad (G2)"); put(C, r, 6, None)
-        put(C, r, 7, f'=B{r}&"-"&D{r}'); put(C, r, 8, "=" + PM("D", r), wrap=True); put(C, r, 9, "Control de apetito")
-        put(C, r, 10, None); put(C, r, 11, None); put(C, r, 12, None)
-        put(C, r, 13, "=" + PM("B", r)); put(C, r, 15, "=" + PM("I", r))
-        put(C, r, 16, f'=IF({PM("J", r)}="","",{PM("J", r)})'); put(C, r, 17, f'=IF({PM("K", r)}="","",{PM("K", r)})')
-        fmt = "0.00%" if m[10] == "%" else None
-        IROW = f'MATCH(B{r},BD_Iniciativas!$A:$A,0)'
-        if m[0] == "GOB-01":
-            v = (f'=IFERROR(IF(INDEX(BD_Iniciativas!$K:$K,{IROW})="Sin dato",1,0)+IF(INDEX(BD_Iniciativas!$X:$X,{IROW})="No",1,0),1)')
-            put(C, r, 18, v, fmt="0").fill = GFILL
-            put(C, r, 21, f'=IF(INDEX(BD_Iniciativas!$X:$X,{IROW})="","Parcial: falta aprobación","Calculado de la base")').fill = GFILL
-        elif m[0] == "GOB-02":
-            v = (f'=IF(COUNTIFS(BD_Planes!$B:$B,B{r},BD_Planes!$O:$O,"Vencida")>0,"Rojo",'
-                 f'IF(COUNTIFS(BD_Planes!$B:$B,B{r},BD_Planes!$O:$O,"En plazo")>0,"Ámbar","Verde"))')
-            put(C, r, 18, v).fill = GFILL
-            put(C, r, 21, "Proxy: planes de riesgos Alto/Crítico").fill = GFILL
-        elif m[0] == "GOB-03":
-            v = (f'=IFERROR(INDEX(Parametros!$B${R1}:$B${R2},MATCH(INDEX(BD_Iniciativas!$T:$T,{IROW}),Parametros!$A${R1}:$A${R2},0)),"")')
-            put(C, r, 18, v).fill = GFILL
-            put(C, r, 21, f'="Calculado: peor residual "&INDEX(BD_Iniciativas!$T:$T,{IROW})').fill = GFILL
-        else:
-            put(C, r, 18, None, fmt=fmt, inp=True)
-            put(C, r, 21, f'=IF(R{r}="","Sin dato","Ingresado")').fill = GFILL
-        put(C, r, 19, None).fill = GFILL
-        put(C, r, 22, "=" + PM("N", r))
-    else:
-        put(C, r, 4, None); put(C, r, 5, x["Equipo evaluador"]); put(C, r, 6, x["ID Riesgo"]); put(C, r, 7, int(x["ID Control"]))
-        put(C, r, 8, clean(x["Descripción"]), wrap=True); put(C, r, 9, clean(x["Categoría"])); put(C, r, 10, clean(x["Naturaleza del control"]))
-        put(C, r, 11, clean(x["Tipo de control"]))
-        put(C, r, 12, f'=IFERROR(INDEX(BD_Riesgos!$G$5:$G${RK_LAST},MATCH(F{r},BD_Riesgos!$E$5:$E${RK_LAST},0)),"")')
-        put(C, r, 13, f'=IFERROR(INDEX(Parametros!$B${T1}:$B${T2},MATCH(L{r},Parametros!$A${T1}:$A${T2},0)),"Sin mapeo")')
-        put(C, r, 15, "Resultado de la evaluación"); put(C, r, 16, None); put(C, r, 17, None)
-        put(C, r, 18, None).fill = GFILL
-        put(C, r, 19, None, inp=True)
-        put(C, r, 21, f'=IF(S{r}="","Sin dato: la base no trae resultado","Ingresado")').fill = GFILL
-        put(C, r, 22, "Evaluación RNF (Reporte)")
-    put(C, r, 14, f'=IFERROR(INDEX(Parametros!$C${DR1}:$C${DR2},MATCH(M{r},Parametros!$B${DR1}:$B${DR2},0)),"Sin mapeo")')
-    put(C, r, 20, (f'=IF(C{r}="Sí",IF(R{r}="","Sin dato",IF(O{r}="Categórico",R{r},IF(O{r}="Menor es mejor",'
-                   f'IF(R{r}>=Q{r},"Rojo",IF(AND(P{r}<>"",R{r}>=P{r}),"Ámbar","Verde")),'
-                   f'IF(R{r}<Q{r},"Rojo",IF(AND(P{r}<>"",R{r}<P{r}),"Ámbar","Verde"))))),IF(S{r}="","Sin dato",S{r}))'), bold=True, align=CENTER)
-    put(C, r, 23, None, inp=True)
-    base = f'IF(B{r}=B{r-1},X{r-1},"")' if r > 5 else '""'
-    put(C, r, 24, f'={base}&IF(AND(C{r}="Sí",T{r}="Rojo"),IF({base}<>"",", ","")&D{r},"")').fill = GFILL
-    for c in (12, 13, 14, 15, 16, 17): C.cell(row=r, column=c).fill = GFILL
-    if t == "A":
-        for c in (3, 4): C.cell(row=r, column=c).fill = PatternFill("solid", fgColor="FCE4D6")
-    C.row_dimensions[r].height = 36
-C_LAST = 4 + len(rows)
-sem_cf(C, f"T5:T{C_LAST}")
-dv3 = DataValidation(type="list", formula1='"Verde,Ámbar,Rojo"', allow_blank=True); C.add_data_validation(dv3); dv3.add(f"S5:S{C_LAST}")
-for code in ("GOB-02", "GOB-03", "CYB-04"): pass
-dv4 = DataValidation(type="list", formula1='"Verde,Ámbar,Rojo"', allow_blank=True); C.add_data_validation(dv4)
-for k, (t, cod, x) in enumerate(rows):
-    if t == "A" and x[0] == "CYB-04": dv4.add(f"R{5+k}")
-C.auto_filter.ref = f"A4:X{C_LAST}"
-widths(C, [5, 10, 9, 9, 12, 12, 17, 42, 18, 10, 11, 18, 11, 18, 13, 8, 8, 10, 10, 10, 22, 18, 14, 18]); C.freeze_panes = "D5"
+    crow.append([int(x["ID Control"]), x["ID Riesgo"], x["Equipo evaluador"], x["Categoría"], x["Descripción"], x["Naturaleza del control"],
+                 x["Tipo de control"], x["¿Qué mitiga?"], f"=VLOOKUP(B{r},BD_Riesgos!$A:$J,3,FALSE)",
+                 f"=VLOOKUP(B{r},BD_Riesgos!$A:$J,7,FALSE)", f"=VLOOKUP(B{r},BD_Riesgos!$A:$J,8,FALSE)"])
+C_LAST = table(C, 4, ccols, crow, "Reporte")
+for r in range(5, C_LAST + 1): C.cell(row=r, column=5).alignment = WRAP; C.row_dimensions[r].height = 34
+note(C, C_LAST + 2, 1, "Hoy no existen en esta tabla: resultado o semáforo del control, dimensión, tipo IA/RNF ni marca de métrica de apetito (ver Recomendaciones).", 9)
+widths(C, [10, 12, 11, 20, 50, 11, 12, 13, 10, 22, 10])
 
 # =====================================================================
-# Apetito (definida antes del tablón porque el tablón la consulta)
+# 2. To be: catálogo y métricas de apetito por iniciativa
+# =====================================================================
+DIMS = [("RAF-IA-01", "Gobierno de riesgos IA", 0, "1–2", 3, "AI Risk Officer"), ("RAF-IA-02", "Legal / Ley IA", 0, "1", 2, "Legal"),
+        ("RAF-IA-03", "Ciber / Privacidad de Datos", 2, "3", 4, "Ciberseguridad"), ("RAF-IA-04", "Operativo y Resiliencia", 2, "3", 4, "RNF"),
+        ("RAF-IA-05", "Terceros", 2, "3–5", 6, "Terceros"), ("RAF-IA-06", "Riesgo de modelo", 2, "3", 4, "MRM")]
+MET = [
+    ("GOB-01", "RAF-IA-01", "IA en uso sin registro, dueño o aprobación (Shadow IA)", "Propio IA", "0", "—", "≥1", "Conteo; cruce del registro con fuentes independientes"),
+    ("GOB-02", "RAF-IA-01", "Brechas críticas abiertas", "Propio IA", "0 abiertas", "≥1 en plazo", "≥1 vencida", "Estado; 'brecha crítica' por validar con AI Risk Team"),
+    ("GOB-03", "RAF-IA-01", "Riesgo residual alto o crítico", "Propio IA", "Bajo/medio", "Alto", "Crítico", "De la evaluación RNF; consolida el AI Risk Officer"),
+    ("GOB-04", "RAF-IA-01", "Cambios materiales sin reevaluación", "Propio IA", "0", "—", "≥1", "Conteo de cambios"),
+    ("LEG-01", "RAF-IA-02", "Incumplimiento legal confirmado", "Propio IA", "0", "—", "≥1", "Confirmado por Legal"),
+    ("LEG-02", "RAF-IA-02", "Obligaciones de riesgo alto sin evidencia", "Propio IA", "Cumple todas", "—", "Falta ≥1", "Transparencia, supervisión humana, registro/documentación"),
+    ("CYB-01", "RAF-IA-03", "Vulnerabilidades AC >30 d por activo IA", "Heredado (vig. 20)", "<2%", "2–<5%", "≥5%", "Vulnerabilidades AC >30 d ÷ activos IA"),
+    ("CYB-02", "RAF-IA-03", "Incidentes significativos con vector IA", "Heredado (vig. 21)", "0", "—", "≥1", "Conteo"),
+    ("CYB-03", "RAF-IA-03", "Componentes IA obsoletos", "Heredado (vig. 19)", "<5%", "5–<10%", "≥10%", "Instancias obsoletas ÷ instancias IA"),
+    ("CYB-04", "RAF-IA-03", "Datos personales sin base legal ni evaluación de privacidad", "Propio IA", "Con respaldo", "En trámite con plan", "Sin respaldo", "Estado"),
+    ("OPS-01", "RAF-IA-04", "Pérdidas operativas por eventos IA (única monetaria)", "Heredado (vig. 16)", "<1,1%", "1,1–<1,3%", "≥1,3%", "Pérdida + provisiones etiquetadas IA; denominador por confirmar"),
+    ("OPS-02", "RAF-IA-04", "Disponibilidad de servicios IA críticos", "Heredado (vig. 17)", ">99,5%", "99,0–99,5%", "≤99,0%", "% mensual de endpoints"),
+    ("TER-01", "RAF-IA-05", "Proveedores IA alto riesgo evaluados en 12 m", "Heredado (vig. 22)", "100%", "95–<100%", "<95%", "Evaluados ÷ total"),
+    ("TER-02", "RAF-IA-05", "Proveedores IA con riesgos AC sin plan", "Heredado (vig. 22)", "0", "—", "≥1", "Conteo mensual"),
+    ("TER-03", "RAF-IA-05", "Concentración en un proveedor o modelo", "Propio IA", "≤2", "3–5", "≥6", "Grupo más grande; cada iniciativa hereda el color"),
+    ("MRM-01", "RAF-IA-06", "Alucinaciones financieras materiales", "Propio IA", "<0,25%", "0,25–<0,50%", "≥0,50%", "Errores ÷ respuestas evaluadas"),
+    ("MRM-02", "RAF-IA-06", "Respuestas tóxicas", "Propio IA", "<0,20%", "0,20–<0,50%", "≥0,50%", "Tóxicas ÷ evaluadas"),
+    ("MRM-03", "RAF-IA-06", "Fallas ante pruebas adversariales", "Propio IA", "<1,0%", "1,0–<2,0%", "≥2,0%", "Fallidas ÷ ejecutadas"),
+    ("MRM-04", "RAF-IA-06", "Deterioro del desempeño vs. validación", "Propio IA", "<10%", "10–<15%", "≥15%", "(validada − actual) ÷ validada"),
+]
+HOY = {"GOB-03": "Sí: Riesgo residual (Detalle riesgos)"}
+
+K = sheet("Catalogo_Apetito", ORANGE)
+title(K, "Catalogo_Apetito · dimensiones y métricas de apetito (to be)", "Fuente: PPT Comité Gobierno IA v35 (S8–S11 y anexos S15–S17). Una métrica de apetito es un control de la evaluación con semáforo.", tobe=True)
+put(K, 4, 1, "Dimensiones (S8)", bold=True, color=ORANGE)
+colrow(K, 5, 1, [f"col {i+1}" for i in range(7)])
+header(K, 6, 1, ["Código", "Dimensión", "Apetito (hasta)", "Ámbar", "Límite (desde)", "Dueño (S12)", "Casos en rojo hoy (cartera)"], fill=ORANGE)
+for i, d in enumerate(DIMS):
+    r = 7 + i
+    for j, v in enumerate(d): put(K, r, 1 + j, v, bold=(j == 0))
+    put(K, r, 7, None, inp=True)
+DR1, DR2 = 7, 12
+note(K, 13, 1, "Dimensión: n.º de iniciativas materiales (N1–N3) en producción con ≥1 métrica en rojo. 'Casos en rojo hoy' es un dato de la cartera que hoy no existe: se deja en blanco.", 7, 26)
+put(K, 15, 1, "Métricas de apetito = controles de apetito (S9–S11, S15–S17)", bold=True, color=ORANGE)
+colrow(K, 16, 1, [f"col {i+1}" for i in range(11)])
+header(K, 17, 1, ["Código", "Cód. dimensión", "Dimensión", "Métrica de apetito", "Origen", "Verde", "Ámbar", "Rojo", "Cómo se cuenta (anexo)", "Dueño", "¿Existe el dato hoy en la base?"], fill=ORANGE)
+for i, m in enumerate(MET):
+    r = 18 + i
+    put(K, r, 1, m[0], bold=True); put(K, r, 2, m[1]); put(K, r, 3, f"=VLOOKUP(B{r},$A${DR1}:$F${DR2},2,FALSE)").fill = GFILL
+    put(K, r, 4, m[2], wrap=True); put(K, r, 5, m[3]); put(K, r, 6, m[4]); put(K, r, 7, m[5]); put(K, r, 8, m[6]); put(K, r, 9, m[7], wrap=True)
+    put(K, r, 10, f"=VLOOKUP(B{r},$A${DR1}:$F${DR2},6,FALSE)").fill = GFILL
+    put(K, r, 11, HOY.get(m[0], "No"), bold=(m[0] in HOY))
+    K.row_dimensions[r].height = 26
+M1, M2 = 18, 36
+widths(K, [10, 12, 22, 40, 15, 12, 14, 12, 38, 16, 22])
+K.freeze_panes = "B7"
+
+MA = sheet("BD_Metricas_Apetito", ORANGE)
+title(MA, "BD_Metricas_Apetito · resultado de cada métrica por iniciativa (to be)",
+      "Tabla nueva: 19 filas por iniciativa. La especialidad registra el valor y el semáforo (celdas amarillas). Solo GOB-03 se calcula hoy con la base.", tobe=True)
+macols = ["ID control apetito", "ID IA", "Código métrica", "Métrica de apetito", "Cód. dimensión", "Dimensión", "Umbral rojo", "Valor medido", "Semáforo registrado", "Semáforo", "Responsable", "Fuente del dato"]
+colrow(MA, 3, 1, [f"col {i+1}" for i in range(len(macols))])
+header(MA, 4, 1, macols, fill=ORANGE)
+def vk(r, n): return f"=VLOOKUP($C{r},Catalogo_Apetito!$A${M1}:$K${M2},{n},FALSE)"
+r = 5
+for cod in IDS:
+    for m in MET:
+        put(MA, r, 1, f'=B{r}&"-"&C{r}').fill = GFILL
+        put(MA, r, 2, cod); put(MA, r, 3, m[0], bold=True)
+        for c, n in [(4, 4), (5, 2), (6, 3), (7, 8), (11, 10)]:
+            put(MA, r, c, vk(r, n), wrap=(c == 4)).fill = GFILL
+        put(MA, r, 8, None, inp=True)
+        if m[0] == "GOB-03":
+            f = (f'=IF(COUNTIFS(BD_Riesgos!$C:$C,B{r},BD_Riesgos!$H:$H,"Crítico")>0,"Rojo",'
+                 f'IF(COUNTIFS(BD_Riesgos!$C:$C,B{r},BD_Riesgos!$H:$H,"Alto")>0,"Ámbar",'
+                 f'IF(COUNTIFS(BD_Riesgos!$C:$C,B{r})=COUNTIFS(BD_Riesgos!$C:$C,B{r},BD_Riesgos!$H:$H,"Bajo"),"Verde","")))')
+            put(MA, r, 9, f).fill = GFILL
+            put(MA, r, 12, "Calculado: Crítico → Rojo, Alto → Ámbar, todo Bajo → Verde (S15). Moderado y Relevante no tienen regla en la PPT.", wrap=True)
+        else:
+            put(MA, r, 9, None, inp=True); put(MA, r, 12, "No existe en la base")
+        put(MA, r, 10, f'=IF(I{r}="","Sin dato",I{r})', bold=True, align=CENTER).fill = GFILL
+        MA.row_dimensions[r].height = 26 if m[0] != "GOB-03" else 40
+        r += 1
+MA_LAST = r - 1
+sem_cf(MA, f"J5:J{MA_LAST}")
+dv = DataValidation(type="list", formula1='"Verde,Ámbar,Rojo"', allow_blank=True); MA.add_data_validation(dv)
+for rr in range(5, MA_LAST + 1):
+    if MA.cell(row=rr, column=3).value != "GOB-03": dv.add(f"I{rr}")
+MA.freeze_panes = "D5"; MA.auto_filter.ref = f"A4:L{MA_LAST}"
+widths(MA, [17, 10, 9, 36, 11, 20, 11, 10, 11, 10, 15, 40])
+
+# =====================================================================
+# 3. Tablón general
+# =====================================================================
+T = sheet("Tablon_General", "00B050")
+title(T, "Tablón general · iniciativa × control × dimensión",
+      "Una fila por control. Solo se escribe el ID del control y su origen (col 10–11); lo demás se trae con BUSCARV. El semáforo aparece en la columna de su dimensión.")
+for rng, txt, fill in [("A4:I4", "Iniciativa (BD_Iniciativas)", BLUE), ("J4:Q4", "Control (BD_Controles o BD_Metricas_Apetito)", BLUE), ("R4:W4", "Dimensiones · semáforo del control (to be)", ORANGE)]:
+    T.merge_cells(rng); c = T[rng.split(":")[0]]; c.value = txt; c.font = font(bold=True, color="FFFFFF"); c.fill = PatternFill("solid", fgColor=fill); c.alignment = CENTER
+th = ["Código", "Nombre iniciativa", "Estado", "TierAIRiskTeam", "Categoría IA", "Tipo de Usuarios", "Tipo de solución", "Empresa", "HerramientaUsuario",
+      "ID control", "Origen", "Control", "¿Métrica de apetito?", "Código métrica", "Equipo evaluador", "Taxonomía del riesgo", "Dimensión"] + \
+     [f"=Catalogo_Apetito!B{DR1+i}" for i in range(6)]
+header(T, 5, 1, th, height=48)
+for j in range(18, 24): T.cell(row=5, column=j).fill = PatternFill("solid", fgColor=ORANGE)
+T.cell(row=5, column=17).fill = PatternFill("solid", fgColor=ORANGE)
+keys = []
+for cod in IDS:
+    for m in MET: keys.append((f"{cod}-{m[0]}", "Apetito"))
+    for _, x in ct[ct["ID IA"] == cod].iterrows(): keys.append((int(x["ID Control"]), "RNF"))
+for k, (key, orig) in enumerate(keys):
+    r = 6 + k
+    put(T, r, 10, key, inp=True); put(T, r, 11, orig, inp=True, align=CENTER)
+    ap = lambda n: f"VLOOKUP($J{r},BD_Metricas_Apetito!$A:$L,{n},FALSE)"
+    rc = lambda n: f"VLOOKUP($J{r},BD_Controles!$A:$K,{n},FALSE)"
+    put(T, r, 1, f'=IF($K{r}="Apetito",{ap(2)},{rc(9)})', bold=True)
+    for c, n in [(2, 2), (3, 4), (4, 10), (5, 8), (6, 7), (7, 5), (8, 6), (9, 9)]:
+        put(T, r, c, f"=VLOOKUP($A{r},BD_Iniciativas!$A:$K,{n},FALSE)", wrap=(c in (2, 9)))
+    put(T, r, 12, f'=IF($K{r}="Apetito",{ap(4)},{rc(5)})', wrap=True)
+    put(T, r, 13, f'=IF($K{r}="Apetito","Sí","No")', align=CENTER, bold=True)
+    put(T, r, 14, f'=IF($K{r}="Apetito",{ap(3)},"")', align=CENTER)
+    put(T, r, 15, f'=IF($K{r}="Apetito","Especialidad (to be)",{rc(3)})')
+    put(T, r, 16, f'=IF($K{r}="Apetito","",{rc(10)})')
+    put(T, r, 17, f'=IF($K{r}="Apetito",{ap(5)},"Sin asignar (to be)")')
+    for i in range(6):
+        put(T, r, 18 + i, f'=IF($Q{r}=Catalogo_Apetito!$A${DR1+i},{ap(10)},"")', align=CENTER, bold=True)
+    T.row_dimensions[r].height = 30
+T_LAST = 5 + len(keys)
+sem_cf(T, f"R6:W{T_LAST}")
+T.conditional_formatting.add(f"M6:N{T_LAST}", FormulaRule(formula=['$M6="Sí"'], fill=PatternFill("solid", fgColor=ORLIGHT), font=Font(name=F, bold=True, color=ORANGE)))
+T.conditional_formatting.add(f"A6:W{T_LAST}", FormulaRule(formula=['$A6<>$A5'], border=Border(top=Side(style="medium", color=NAVY))))
+T.auto_filter.ref = f"A5:W{T_LAST}"; T.freeze_panes = "C6"
+note(T, T_LAST + 2, 1, "Fórmulas: col 1 = BUSCARV del ID control en BD_Metricas_Apetito (si es Apetito) o BD_Controles (si es RNF). Col 2–9 = BUSCARV del código en BD_Iniciativas. Col 18–23 = semáforo si la dimensión del control coincide con la columna. Los controles RNF no tienen dimensión ni semáforo en la base: quedan en blanco hasta el to be.", 23, 40)
+widths(T, [10, 24, 12, 9, 12, 12, 15, 9, 22, 16, 9, 40, 9, 9, 12, 20, 12, 11, 11, 11, 11, 11, 11])
+
+# =====================================================================
+# 4. Apetito
 # =====================================================================
 A = sheet("Apetito", "C00000")
-NROW = 10
 title(A, "Apetito · ¿qué iniciativas pasan por la ruta del apetito?",
-      "Regla: si algún control de apetito está en Rojo, la iniciativa pasa por la ruta del apetito (S3, S6, S7). Solo cuentan los controles de apetito.")
-dimcols = list(range(11, 17))   # K..P
-AH = ["Código", "Nombre", "Estado", "Nivel", "Materialidad", "Controles de apetito", "Verde", "Ámbar", "Rojo", "Sin dato"] + \
-     [f"=Parametros!$C${DR1+i}" for i in range(6)] + \
-     ["Controles en rojo", "¿Pasa por la ruta del apetito?", "Ruta de atención", "SLA G1→G3 (d.h.)", "Instancia que decide", "¿En producción?"] + \
-     [f'="Instancia "&Parametros!$B${DR1+i}' for i in range(6)]
-A["A4"] = "Iniciativa"; A["F4"] = "Controles de apetito"; A["K4"] = "Peor semáforo por dimensión (solo controles de apetito)"; A["Q4"] = "Resultado"; A["W4"] = "Cálculo de instancia por dimensión (cupo hoy + 1 vs. límite)"
-for rng, cell in [("A4:E4", "A4"), ("F4:J4", "F4"), ("K4:P4", "K4"), ("Q4:V4", "Q4"), ("W4:AB4", "W4")]:
-    A.merge_cells(rng); A[cell].font = font(bold=True, color="FFFFFF"); A[cell].fill = SFILL; A[cell].alignment = CENTER
-header(A, 5, 1, AH, height=42)
-for n in range(1, NROW + 1):
-    r = 5 + n
-    put(A, r, 1, f'=IFERROR(IF(INDEX(BD_Iniciativas!$A$5:$A$104,{n})="","",INDEX(BD_Iniciativas!$A$5:$A$104,{n})),"")', bold=True)
-    IR = f'MATCH($A{r},BD_Iniciativas!$A:$A,0)'
-    for c, col in [(2, "B"), (3, "D"), (4, "N"), (5, "O")]:
-        put(A, r, c, f'=IF($A{r}="","",INDEX(BD_Iniciativas!${col}:${col},{IR}))', wrap=(c == 2))
-    put(A, r, 6, f'=IF($A{r}="","",COUNTIFS(BD_Controles!$B:$B,$A{r},BD_Controles!$C:$C,"Sí"))')
-    for c, s in [(7, "Verde"), (8, "Ámbar"), (9, "Rojo"), (10, "Sin dato")]:
-        put(A, r, c, f'=IF($A{r}="","",COUNTIFS(BD_Controles!$B:$B,$A{r},BD_Controles!$C:$C,"Sí",BD_Controles!$T:$T,"{s}"))', align=CENTER)
-    for i, c in enumerate(dimcols):
-        dref = f'Parametros!$B${DR1+i}'
-        cnt = lambda s: f'COUNTIFS(BD_Controles!$B:$B,$A{r},BD_Controles!$C:$C,"Sí",BD_Controles!$M:$M,{dref},BD_Controles!$T:$T,"{s}")'
-        put(A, r, c, f'=IF($A{r}="","",IF({cnt("Rojo")}>0,"Rojo",IF({cnt("Ámbar")}>0,"Ámbar",IF({cnt("Verde")}>0,"Verde","Sin dato"))))', align=CENTER, bold=True)
-    put(A, r, 17, f'=IF($A{r}="","",IFERROR(INDEX(BD_Controles!$X:$X,MATCH($A{r},BD_Controles!$B:$B,0)+COUNTIF(BD_Controles!$B:$B,$A{r})-1),""))', wrap=True)
-    put(A, r, 18, f'=IF($A{r}="","",IF(I{r}>0,"Sí: ruta del apetito",IF(J{r}>0,"No por ahora (faltan "&J{r}&" datos)","No")))', bold=True, wrap=True)
-    put(A, r, 19, f'=IF($A{r}="","",IFERROR(INDEX(Parametros!$D${NV1}:$D${NV2},MATCH(D{r},Parametros!$A${NV1}:$A${NV2},0)),"Por confirmar"))')
-    put(A, r, 20, f'=IF($A{r}="","",IFERROR(INDEX(Parametros!$E${NV1}:$E${NV2},MATCH(D{r},Parametros!$A${NV1}:$A${NV2},0)),"Por confirmar"))')
-    put(A, r, 22, f'=IF($A{r}="","",INDEX(BD_Iniciativas!$P:$P,{IR}))')
+      "Regla (S3, S6, S7): si alguna métrica de apetito está en Rojo, la iniciativa pasa por la ruta del apetito. Manda el peor semáforo; sin puntaje agregado.")
+put(A, 4, 1, "1. Resumen por iniciativa", bold=True, color=NAVY)
+ah = ["Código", "Nombre", "Estado", "TierAIRiskTeam", "Métricas", "Verde", "Ámbar", "Rojo", "Sin dato"] + \
+     [f"=Catalogo_Apetito!B{DR1+i}" for i in range(6)] + ["¿Pasa por la ruta del apetito?"]
+header(A, 5, 1, ah, height=48)
+for k in range(len(IDS)):
+    r = 6 + k; src = 5 + k
+    put(A, r, 1, f"=BD_Iniciativas!A{src}", bold=True)
+    for c, col in [(2, "B"), (3, "D"), (4, "J")]: put(A, r, c, f"=BD_Iniciativas!{col}{src}", wrap=(c == 2))
+    put(A, r, 5, f"=COUNTIF(BD_Metricas_Apetito!$B:$B,$A{r})", align=CENTER)
+    for c, s in [(6, "Verde"), (7, "Ámbar"), (8, "Rojo"), (9, "Sin dato")]:
+        put(A, r, c, f'=COUNTIFS(BD_Metricas_Apetito!$B:$B,$A{r},BD_Metricas_Apetito!$J:$J,"{s}")', align=CENTER)
     for i in range(6):
-        c = 23 + i; dc = L(dimcols[i])
-        hoy = f'(Parametros!$K${DR1+i}+COUNTIFS({dc}$6:{dc}${5+NROW},"Rojo",$V$6:$V${5+NROW},"Sí")-IF(AND({dc}{r}="Rojo",$V{r}="Sí"),1,0))'
-        put(A, r, c, f'=IF($A{r}="","",IF({dc}{r}="Rojo",IF({hoy}+1>=Parametros!$H${DR1+i},"CAR","Comité RNF"),""))', align=CENTER)
-    put(A, r, 21, (f'=IF($A{r}="","",IF(OR(D{r}="N4",D{r}="N5"),"Autonomías vigentes RNF (no material)",'
-                   f'IF(COUNTIF(W{r}:AB{r},"CAR")>0,"CAR",IF(COUNTIF(W{r}:AB{r},"Comité RNF")>0,"Comité de Riesgo No Financiero Corp",'
-                   f'IF(H{r}>0,"Gerencia Owner + Gerencia de Riesgos",IF(J{r}>0,"Pendiente: faltan datos","Autonomías vigentes RNF"))))))'), bold=True, wrap=True)
-    A.row_dimensions[r].height = 40
-sem_cf(A, f"K6:P{5+NROW}")
-A.conditional_formatting.add(f"R6:R{5+NROW}", FormulaRule(formula=['LEFT(R6,2)="Sí"'], fill=PatternFill("solid", fgColor=SEM["Rojo"]), font=Font(name=F, bold=True, color=SEMF["Rojo"])))
-A.conditional_formatting.add(f"U6:U{5+NROW}", FormulaRule(formula=['OR(U6="CAR",LEFT(U6,6)="Comité")'], fill=PatternFill("solid", fgColor=SEM["Rojo"]), font=Font(name=F, bold=True, color=SEMF["Rojo"])))
-put(A, 16, 1, "Supuestos: el cupo cuenta iniciativas en producción con rojo (del archivo + 'casos fuera de este archivo' en Parametros). La PPT cuenta solo materiales N1–N3; aquí no se filtra porque el nivel aún no está en la base [Por confirmar].", wrap=True, color="595959")
-A.merge_cells("A16:V16"); A.row_dimensions[16].height = 26
+        d = f"Catalogo_Apetito!$A${DR1+i}"
+        cnt = lambda s: f'COUNTIFS(BD_Metricas_Apetito!$B:$B,$A{r},BD_Metricas_Apetito!$E:$E,{d},BD_Metricas_Apetito!$J:$J,"{s}")'
+        tot = f"COUNTIFS(BD_Metricas_Apetito!$B:$B,$A{r},BD_Metricas_Apetito!$E:$E,{d})"
+        put(A, r, 10 + i, f'=IF({cnt("Rojo")}>0,"Rojo",IF({cnt("Ámbar")}>0,"Ámbar",IF({cnt("Verde")}={tot},"Verde","Sin dato")))', align=CENTER, bold=True)
+    put(A, r, 16, f'=IF(H{r}>0,"Sí",IF(I{r}>0,"Sin conclusión: faltan "&I{r}&" datos","No"))', bold=True, wrap=True, align=CENTER)
+    A.row_dimensions[r].height = 36
+sem_cf(A, f"J6:O{5+len(IDS)}")
+A.conditional_formatting.add(f"P6:P{5+len(IDS)}", FormulaRule(formula=['P6="Sí"'], fill=PatternFill("solid", fgColor=SEM["Rojo"]), font=Font(name=F, bold=True, color=SEMF["Rojo"])))
+note(A, 6 + len(IDS), 1, "Dimensión: Rojo si alguna métrica está en rojo; Ámbar si alguna en ámbar; Verde solo si todas están en verde; si no, Sin dato.", 16)
 
-# Cupo por dimensión
-put(A, 18, 1, "Cupo por dimensión (S8)", bold=True, color=NAVY)
-header(A, 19, 1, ["Código", "Dimensión", "Apetito (hasta)", "Límite (desde)", "Rojos en el archivo (producción)", "Rojos fuera del archivo", "Total", "Estado de la dimensión", "", ""]); A.merge_cells("H19:J19")
+r0 = 10
+put(A, r0, 1, "2. Detalle de la iniciativa", bold=True, color=NAVY)
+put(A, r0 + 1, 1, "Iniciativa ▸", bold=True); put(A, r0 + 1, 2, IDS[0], inp=True, bold=True)
+dvs = DataValidation(type="list", formula1=f"=$A$6:$A${5+len(IDS)}"); A.add_data_validation(dvs); dvs.add(f"B{r0+1}")
+SEL = f"$B${r0+1}"
+info = [("Nombre", f"=VLOOKUP({SEL},BD_Iniciativas!$A:$K,2,FALSE)"),
+        ("Estado", f"=VLOOKUP({SEL},BD_Iniciativas!$A:$K,4,FALSE)"),
+        ("Nivel de triaje (N1–N5)", f'=IF(VLOOKUP({SEL},BD_Iniciativas!$A:$K,10,FALSE)="(vacío)","Falta: no hay nivel en la base",VLOOKUP({SEL},BD_Iniciativas!$A:$K,10,FALSE))'),
+        ("¿Pasa por la ruta del apetito?", f"=VLOOKUP({SEL},$A$6:$P${5+len(IDS)},16,FALSE)"),
+        ("Métricas en rojo", f'=VLOOKUP({SEL},$A$6:$P${5+len(IDS)},8,FALSE)&" de 19"')]
+for i, (lab, f) in enumerate(info):
+    rr = r0 + 2 + i
+    put(A, rr, 1, lab, bold=True, fill=GREY); put(A, rr, 2, f, bold=(i == 3)); A.merge_cells(f"B{rr}:E{rr}")
+A.conditional_formatting.add(f"B{r0+5}", FormulaRule(formula=[f'B{r0+5}="Sí"'], fill=PatternFill("solid", fgColor=SEM["Rojo"]), font=Font(name=F, bold=True, color=SEMF["Rojo"])))
+
+r1 = r0 + 8   # detalle de métricas
+put(A, r1, 1, "3. Detalle de las 19 métricas de apetito de la iniciativa", bold=True, color=NAVY)
+header(A, r1 + 1, 1, ["Código", "Dimensión", "Métrica de apetito", "", "", "Verde", "Ámbar", "Rojo", "Valor medido", "Semáforo", "Responsable", "Fuente del dato", "", "", "", ""], height=30)
+A.merge_cells(f"C{r1+1}:E{r1+1}"); A.merge_cells(f"L{r1+1}:P{r1+1}")
+for i, m in enumerate(MET):
+    rr = r1 + 2 + i
+    key = f'{SEL}&"-"&A{rr}'
+    put(A, rr, 1, m[0], bold=True)
+    put(A, rr, 2, f"=VLOOKUP(A{rr},Catalogo_Apetito!$A${M1}:$K${M2},3,FALSE)")
+    put(A, rr, 3, f"=VLOOKUP(A{rr},Catalogo_Apetito!$A${M1}:$K${M2},4,FALSE)", wrap=True); A.merge_cells(f"C{rr}:E{rr}")
+    for c, n in [(6, 6), (7, 7), (8, 8)]: put(A, rr, c, f"=VLOOKUP(A{rr},Catalogo_Apetito!$A${M1}:$K${M2},{n},FALSE)", align=CENTER)
+    put(A, rr, 9, f'=IF(VLOOKUP({key},BD_Metricas_Apetito!$A:$L,8,FALSE)="","—",VLOOKUP({key},BD_Metricas_Apetito!$A:$L,8,FALSE))', align=CENTER)
+    put(A, rr, 10, f"=VLOOKUP({key},BD_Metricas_Apetito!$A:$L,10,FALSE)", align=CENTER, bold=True)
+    put(A, rr, 11, f"=VLOOKUP({key},BD_Metricas_Apetito!$A:$L,11,FALSE)")
+    put(A, rr, 12, f"=VLOOKUP({key},BD_Metricas_Apetito!$A:$L,12,FALSE)", wrap=True); A.merge_cells(f"L{rr}:P{rr}")
+    A.row_dimensions[rr].height = 26
+sem_cf(A, f"J{r1+2}:J{r1+20}")
+A.conditional_formatting.add(f"A{r1+2}:P{r1+20}", FormulaRule(formula=[f'$B{r1+2}<>$B{r1+1}'], border=Border(top=Side(style="medium", color=NAVY))))
+
+r2 = r1 + 23   # quién decide
+put(A, r2, 1, "4. Quién decide: cupo por dimensión (S6, S7)", bold=True, color=NAVY)
+header(A, r2 + 1, 1, ["Código", "Dimensión", "Semáforo de la iniciativa", "Casos en rojo hoy (cartera)", "Límite (desde)", "Instancia por dimensión"], height=36)
 for i in range(6):
-    r = 20 + i; pr = DR1 + i; dc = L(dimcols[i])
-    put(A, r, 1, f'=Parametros!B{pr}'); put(A, r, 2, f'=Parametros!C{pr}'); put(A, r, 3, f'=Parametros!F{pr}'); put(A, r, 4, f'=Parametros!H{pr}')
-    put(A, r, 5, f'=COUNTIFS({dc}$6:{dc}${5+NROW},"Rojo",$V$6:$V${5+NROW},"Sí")'); put(A, r, 6, f'=Parametros!K{pr}')
-    put(A, r, 7, f'=E{r}+F{r}', bold=True)
-    put(A, r, 8, f'=IF(G{r}>=D{r},"Rojo: en el límite",IF(G{r}>C{r},"Ámbar: sobre el apetito","Verde: dentro del apetito"))', bold=True); A.merge_cells(f"H{r}:J{r}")
-sem_cf(A, "H20:H25")
+    rr = r2 + 2 + i
+    put(A, rr, 1, f"=Catalogo_Apetito!A{DR1+i}", bold=True); put(A, rr, 2, f"=Catalogo_Apetito!B{DR1+i}")
+    put(A, rr, 3, f"=INDEX($J$6:$O${5+len(IDS)},MATCH({SEL},$A$6:$A${5+len(IDS)},0),{i+1})", align=CENTER, bold=True)
+    put(A, rr, 4, f'=IF(Catalogo_Apetito!G{DR1+i}="","Falta",Catalogo_Apetito!G{DR1+i})', align=CENTER)
+    put(A, rr, 5, f"=Catalogo_Apetito!E{DR1+i}", align=CENTER)
+    put(A, rr, 6, f'=IF(C{rr}<>"Rojo","—",IF(D{rr}="Falta","Comité RNF o CAR (falta cupo)",IF(D{rr}+1>=E{rr},"CAR","Comité RNF")))', bold=True)
+sem_cf(A, f"C{r2+2}:C{r2+7}")
+rr = r2 + 8
+put(A, rr, 1, "Instancia que decide (G3)", bold=True, fill=GREY); A.merge_cells(f"A{rr}:B{rr}")
+rng = f"F{r2+2}:F{r2+7}"
+put(A, rr, 3, (f'=IF(COUNTIF({rng},"CAR")>0,"CAR",IF(COUNTIF({rng},"Comité RNF")>0,"Comité de Riesgo No Financiero Corp",'
+               f'IF(COUNTIF({rng},"Comité RNF o CAR (falta cupo)")>0,"Comité RNF o CAR: falta el cupo de la cartera",'
+               f'IF(COUNTIF(C{r2+2}:C{r2+7},"Ámbar")>0,"Gerencia Owner + Gerencia de Riesgos",'
+               f'IF(COUNTIF(C{r2+2}:C{r2+7},"Sin dato")>0,"Sin conclusión: faltan datos","Autonomías vigentes de RNF")))))'), bold=True)
+A.merge_cells(f"C{rr}:F{rr}")
+note(A, rr + 1, 1, "Rojo y la dimensión queda bajo el límite → Comité RNF. Rojo y la dimensión llega al límite → CAR (Directorio informado). Con varios rojos manda la instancia más exigente. Algún ámbar sin rojo → Gerencias. Todo verde → autonomías RNF.", 16, 26)
 
-# Ficha de la ruta
-put(A, 28, 1, "Ruta del apetito · ficha de la iniciativa", bold=True, color=NAVY)
-put(A, 29, 1, "Elija la iniciativa ▸", bold=True); put(A, 29, 2, IDS[0], inp=True, bold=True)
-dv5 = DataValidation(type="list", formula1=f"=$A$6:$A${5+NROW}", allow_blank=False); A.add_data_validation(dv5); dv5.add("B29")
-FR = lambda col: f'=IFERROR(INDEX({col}$6:{col}${5+NROW},MATCH($B$29,$A$6:$A${5+NROW},0)),"")'
-ficha = [("Nombre", FR("B")), ("Estado / ¿producción?", f'{FR("C")}'), ("Nivel · materialidad", None), ("¿Pasa por la ruta del apetito?", FR("R")),
-         ("Controles en rojo", FR("Q")), ("Ruta de atención · SLA", None), ("Instancia que decide (G3)", FR("U"))]
-put(A, 30, 1, "Nombre", bold=True); put(A, 30, 2, FR("B"))
-put(A, 31, 1, "Estado · ¿producción?", bold=True); put(A, 31, 2, FR("C") + '&" · "&' + FR("V")[1:])
-put(A, 32, 1, "Nivel · materialidad", bold=True); put(A, 32, 2, FR("D") + '&" · "&' + FR("E")[1:])
-put(A, 33, 1, "¿Pasa por la ruta del apetito?", bold=True); put(A, 33, 2, FR("R"), bold=True)
-put(A, 34, 1, "Controles en rojo", bold=True); put(A, 34, 2, FR("Q"))
-put(A, 35, 1, "Ruta de atención · SLA", bold=True); put(A, 35, 2, FR("S") + '&" · "&' + FR("T")[1:] + '&" d.h."')
-put(A, 36, 1, "Instancia que decide (G3)", bold=True); put(A, 36, 2, FR("U"), bold=True)
-for rr in range(30, 37): A.merge_cells(f"B{rr}:H{rr}")
-A.conditional_formatting.add("B33", FormulaRule(formula=['LEFT(B33,2)="Sí"'], fill=PatternFill("solid", fgColor=SEM["Rojo"]), font=Font(name=F, bold=True, color=SEMF["Rojo"])))
-put(A, 38, 1, "Pasos de la ruta (S3)", bold=True, color=NAVY)
-header(A, 39, 1, ["Paso", "Qué pasa", "Gate", "Responsable", "", "Estado para esta iniciativa", "", ""])
-A.merge_cells("D39:E39"); A.merge_cells("F39:H39")
-STEPS = [("1. Registrar", "—", "Registro en el inventario con código único", "1.ª línea · Programa IA", '=IF(COUNTIF(BD_Iniciativas!$A:$A,$B$29)>0,"Hecho: está en el Playbook","Pendiente")'),
-         ("2. Clasificar (triaje)", "G1", "Nivel N1–N5 y categoría Ley IA; asigna ruta de atención", "AI Risk Team", '=IF(LEFT(B32,10)="Sin triaje","Pendiente: sin nivel","Hecho: "&B32)'),
-         ("3. Evaluar", "G2", "Especialidades evalúan controles; semáforo por dimensión; se fija quién aprueba", "MRM · Legal · Ciber · RNF · Terceros · Cumplimiento",
-          f'=IFERROR(INDEX($J$6:$J${5+NROW},MATCH($B$29,$A$6:$A${5+NROW},0))&" controles de apetito sin dato","")'),
-         ("4. Decidir", "G3", "Se cruza el resultado de controles con el cupo de la dimensión", "Instancia según ruta de autonomía", "=B36"),
-         ("5. Monitorear", "—", "Tablero mensual; un rojo o cambio material reabre la ruta", "1.ª y 2.ª línea · AI Risk Officer", "Continuo")]
-for i, s_ in enumerate(STEPS):
-    r = 40 + i
-    put(A, r, 1, s_[0], bold=True, wrap=True); put(A, r, 2, s_[2], wrap=True); put(A, r, 3, s_[1], align=CENTER)
-    put(A, r, 4, s_[3], wrap=True); A.merge_cells(f"D{r}:E{r}"); put(A, r, 6, s_[4], wrap=True); A.merge_cells(f"F{r}:H{r}")
-    A.row_dimensions[r].height = 32
-for rr in range(30, 37):
-    A.cell(row=rr, column=1).alignment = WRAP; A.row_dimensions[rr].height = 26
-widths(A, [16, 30, 13, 10, 12, 10, 9, 9, 9, 9, 12, 12, 12, 12, 12, 12, 22, 20, 12, 10, 26, 10, 11, 11, 11, 11, 11, 11])
+r3 = rr + 3
+put(A, r3, 1, "5. Pasos de la ruta (S3)", bold=True, color=NAVY)
+header(A, r3 + 1, 1, ["Paso", "Gate", "Qué pasa", "", "", "Responsable", "", ""], height=24)
+A.merge_cells(f"C{r3+1}:E{r3+1}"); A.merge_cells(f"F{r3+1}:H{r3+1}")
+STEPS = [("1. Registrar", "—", "Registro en el inventario con código único", "1.ª línea · Programa IA"),
+         ("2. Clasificar (triaje)", "G1", "Nivel N1–N5 y categoría de la Ley IA; asigna ruta de atención y SLA", "2.ª línea / AI Risk Team"),
+         ("3. Evaluar", "G2", "Las especialidades evalúan los controles; semáforo por dimensión", "MRM · Legal · Ciber · RNF · Terceros · Cumplimiento"),
+         ("4. Decidir", "G3", "Se cruza el resultado con el cupo de la dimensión", "Gerencia, Comité RNF o CAR"),
+         ("5. Monitorear", "—", "Tablero mensual; un rojo o un cambio material reabre la ruta", "1.ª y 2.ª línea · AI Risk Officer")]
+for i, s in enumerate(STEPS):
+    rr = r3 + 2 + i
+    put(A, rr, 1, s[0], bold=True); put(A, rr, 2, s[1], align=CENTER); put(A, rr, 3, s[2], wrap=True); A.merge_cells(f"C{rr}:E{rr}")
+    put(A, rr, 6, s[3], wrap=True); A.merge_cells(f"F{rr}:H{rr}"); A.row_dimensions[rr].height = 26
+widths(A, [18, 24, 14, 13, 12, 10, 10, 10, 10, 11, 14, 12, 12, 12, 12, 16])
 A.freeze_panes = "B6"
 
 # =====================================================================
-# Tablon_General
+# 5. Modelo entidad-relación
 # =====================================================================
-Tb = sheet("Tablon_General", "00B050")
-title(Tb, "Tablón general · controles por dimensión y semáforo",
-      "Una fila por control. El semáforo aparece en la columna de su dimensión. Columna '¿Métrica de apetito?' = Sí identifica los controles de apetito.")
-TH = ["Código", "Nombre iniciativa", "Estado", "Nivel", "Categoría IA", "Tipo de usuario", "Tipo de solución", "Empresa", "Herramienta",
-      "ID control", "Control", "¿Métrica de apetito?", "Código métrica"] + [f"=Parametros!$C${DR1+i}" for i in range(6)] + \
-     ["¿Ruta del apetito?", "Instancia que decide", "Clave iniciativa"]
-groups = [("A4:I4", "Información de la iniciativa"), ("J4:M4", "Control"), ("N4:S4", "Dimensiones · semáforo del control"), ("T4:V4", "Resultado")]
-for rng, txt in groups:
-    Tb.merge_cells(rng); c = Tb[rng.split(":")[0]]; c.value = txt; c.font = font(bold=True, color="FFFFFF"); c.fill = SFILL; c.alignment = CENTER
-header(Tb, 5, 1, TH, height=60)
-for j in range(14, 20): Tb.cell(row=5, column=j).fill = PatternFill("solid", fgColor="C00000")
-TROWS = max(C_LAST - 4 + 20, 100)
-for k in range(TROWS):
-    r = 6 + k; br = 5 + k
-    key = f"$V{r}"
-    put(Tb, r, 22, f'=IF(BD_Controles!B{br}="","",BD_Controles!B{br})', color="808080")
-    first = f'AND({key}<>"",{key}<>$V{r-1})' if r > 6 else f'{key}<>""'
-    IR = f'MATCH({key},BD_Iniciativas!$A:$A,0)'
-    for c, col in [(1, "A"), (2, "B"), (3, "D"), (4, "N"), (5, "H"), (6, "G"), (7, "E"), (8, "F"), (9, "I")]:
-        put(Tb, r, c, f'=IF({first},INDEX(BD_Iniciativas!${col}:${col},{IR}),"")', bold=(c == 1), wrap=(c in (2,)))
-    put(Tb, r, 10, f'=IF({key}="","",BD_Controles!G{br})')
-    put(Tb, r, 11, f'=IF({key}="","",BD_Controles!H{br})', wrap=True)
-    put(Tb, r, 12, f'=IF({key}="","",BD_Controles!C{br})', align=CENTER)
-    put(Tb, r, 13, f'=IF({key}="","",IF(BD_Controles!D{br}="","",BD_Controles!D{br}))', align=CENTER)
-    for i in range(6):
-        put(Tb, r, 14 + i, f'=IF({key}="","",IF(BD_Controles!M{br}=Parametros!$B${DR1+i},BD_Controles!T{br},""))', align=CENTER, bold=True)
-    AR = f'MATCH({key},Apetito!$A$6:$A${5+NROW},0)'
-    put(Tb, r, 20, f'=IF({first},IFERROR(INDEX(Apetito!$R$6:$R${5+NROW},{AR}),""),"")', bold=True, wrap=True)
-    put(Tb, r, 21, f'=IF({first},IFERROR(INDEX(Apetito!$U$6:$U${5+NROW},{AR}),""),"")', wrap=True)
-    Tb.row_dimensions[r].height = 30
-TL = 5 + TROWS
-sem_cf(Tb, f"N6:S{TL}")
-Tb.conditional_formatting.add(f"L6:M{TL}", FormulaRule(formula=['$L6="Sí"'], fill=PatternFill("solid", fgColor="FCE4D6"), font=Font(name=F, bold=True, color="C00000")))
-Tb.conditional_formatting.add(f"T6:T{TL}", FormulaRule(formula=['LEFT(T6,2)="Sí"'], fill=PatternFill("solid", fgColor=SEM["Rojo"]), font=Font(name=F, bold=True, color=SEMF["Rojo"])))
-# línea separadora entre iniciativas
-Tb.conditional_formatting.add(f"A6:V{TL}", FormulaRule(formula=['AND($V6<>"",$V6<>$V5)'], border=Border(top=Side(style="medium", color=NAVY))))
-Tb.auto_filter.ref = f"A5:V{TL}"
-widths(Tb, [10, 22, 12, 9, 12, 12, 14, 9, 13, 16, 40, 9, 9, 11, 11, 11, 11, 11, 11, 16, 18, 10])
-Tb.freeze_panes = "J6"
+ER = sheet("Modelo_ER", NAVY)
+title(ER, "Modelo entidad-relación · tablas actuales y cómo se unen",
+      "As is: 6 tablas (1 del Playbook y 5 del Reporte iniciativas IA). To be (naranja): 2 tablas nuevas para las métricas de apetito.")
+def erbox(r, c, name, fields, tobe=False, w=2):
+    fill = ORANGE if tobe else NAVY
+    ER.merge_cells(start_row=r, start_column=c, end_row=r, end_column=c + w - 1)
+    h = ER.cell(row=r, column=c, value=name); h.font = font(bold=True, color="FFFFFF"); h.fill = PatternFill("solid", fgColor=fill); h.alignment = CENTER
+    for i, f in enumerate(fields):
+        ER.merge_cells(start_row=r + 1 + i, start_column=c, end_row=r + 1 + i, end_column=c + w - 1)
+        cell = ER.cell(row=r + 1 + i, column=c, value=f)
+        bold = f.startswith("🔑") or f.startswith("🔗")
+        cell.font = font(bold=bold, color=(ORANGE if tobe and not bold else "000000")); cell.fill = PatternFill("solid", fgColor=(ORLIGHT if tobe else "FFFFFF"))
+        cell.alignment = Alignment(vertical="center")
+    for rr in range(r, r + 1 + len(fields)):
+        for cc in range(c, c + w):
+            x = ER.cell(row=rr, column=cc); x.border = Border(left=Side(style="medium", color=fill) if cc == c else None,
+                                                             right=Side(style="medium", color=fill) if cc == c + w - 1 else None,
+                                                             top=Side(style="medium", color=fill) if rr == r else None,
+                                                             bottom=Side(style="medium", color=fill) if rr == r + len(fields) else None)
+def link(r, c, txt, down=False):
+    cell = ER.cell(row=r, column=c, value=txt); cell.font = font(bold=True, color=NAVY, size=8); cell.alignment = CENTER
+erbox(5, 1, "Playbook · IniciativasVistaActual", ["🔑 Código (limpiar saltos de línea)", "Empresa", "Tipo de Usuarios", "Categoría IA", "HerramientaUsuario", "TierAIRiskTeam", "Nombre PO", "EstadoRegistroValor"])
+link(6, 3, "1 : 1\n─────▶\nCódigo")
+erbox(5, 4, "Reporte · Iniciativas Playbook", ["🔑 Código", "Nombre Iniciativa", "Descripción Iniciativa", "Estado", "Tipo de solución"])
+link(6, 6, "1 : N\n─────▶\nCódigo = ID IA")
+erbox(5, 7, "Reporte · Detalle evaluaciones", ["🔑 IDCuestionario", "🔗 ID IA", "Equipo evaluador", "Estado", "Fecha Inicio / Fin", "Gestor · Consultor"])
+link(6, 9, "1 : N\n─────▶\nIDCuestionario")
+erbox(5, 10, "Reporte · Detalle riesgos", ["🔑 ID Riesgo (+ IdCuestionario)", "🔗 IdCuestionario", "🔗 ID IA", "Descripción riesgo", "Taxonomía", "Riesgo residual", "Exposición residual"])
+link(6, 12, "1 : N\n─────▶\nID Riesgo")
+erbox(5, 13, "Reporte · Detalle controles", ["🔑 ID Control", "🔗 ID Riesgo", "Equipo evaluador", "Categoría", "Descripción", "Naturaleza · Tipo", "¿Qué mitiga?"])
+link(14, 11, "1 : N  ▼\nIdCuestionario + ID Riesgo")
+erbox(16, 10, "Reporte · Detalle planes", ["🔑 ID Plan", "🔗 IdCuestionario + ID Riesgo", "🔗 ID IA", "Descripción del plan", "Fechas de fin", "Estado ejecución / aprobación"])
+link(14, 5, "1 : N  ▼\nCódigo = ID IA")
+erbox(16, 4, "TO BE · Métricas de apetito por iniciativa", ["🔑 ID IA + Código métrica", "🔗 ID IA", "🔗 Código métrica", "Valor medido", "Semáforo", "Responsable"], tobe=True)
+link(17, 3, "N : 1\n◀─────\nCódigo métrica")
+erbox(16, 1, "TO BE · Catálogo de apetito (PPT v35)", ["🔑 Código métrica", "🔗 Cód. dimensión", "Métrica", "Verde / Ámbar / Rojo", "Dueño"], tobe=True)
+for rr in (6, 17): ER.row_dimensions[rr].height = 36
+ER.row_dimensions[14].height = 30
+note(ER, 23, 1, "🔑 llave de la tabla · 🔗 campo para unir con otra tabla. To be: la métrica de apetito se registra como un control más en Detalle controles, con un campo que la identifique.", 14)
 
-# =====================================================================
-# Faltantes
-# =====================================================================
-Fa = sheet("Faltantes", "FFC000")
-title(Fa, "Qué falta para completar el esquema", "Brechas entre el esquema y lo que traen hoy 'Reporte iniciativas IA' y el Playbook 20.11.")
-FH = ["#", "Tema", "Qué pide el esquema", "Qué hay hoy", "Qué falta añadir", "Quién lo da", "Prioridad"]
-header(Fa, 4, 1, FH)
-FALT = [
-    ("Resultado del control", "Semáforo de cada control en cada evaluación", "Detalle controles trae categoría, naturaleza y tipo; no trae resultado ni efectividad", "Campo 'Resultado' (Verde/Ámbar/Rojo) por control y evaluación", "RNF y especialidades", "Alta"),
-    ("Marca de control de apetito", "Saber qué control es métrica de apetito", "No existe el campo", "Campo '¿Métrica de apetito?' + código de métrica (GOB-01…MRM-04)", "AI Risk Officer", "Alta"),
-    ("Catálogo de controles por dimensión", "Set de controles por dimensión y nivel N1–N5", "La PPT no lista controles; solo las 19 métricas", "Catálogo oficial con controles, dimensión y nivel al que aplican", "AI Risk Officer y dueños de métricas", "Alta"),
-    ("Valores de 16 controles de apetito", "Valor medido por iniciativa", "Solo GOB-03 sale de la base; GOB-01 parcial; GOB-02 proxy", "LEG-01/02, CYB-01..04, OPS-01/02, TER-01..03, MRM-01..04, GOB-04", "Legal, Ciber, RNF, Terceros, MRM", "Alta"),
-    ("Dimensión del control", "Cada control en una de las 6 dimensiones", "Se infiere por la taxonomía RNF del riesgo (propuesta)", "Validar el mapeo; Gobierno y Terceros no tienen taxonomía equivalente", "RNF / AI Risk Officer", "Alta"),
-    ("Riesgos IA", "Distinguir riesgos IA de los RNF generales", "No separados; solo por contexto en 'Descripción riesgo'", "Etiqueta IA y las 11 categorías IA por riesgo y control", "RNF; catálogo de 11 categorías (Percy Luna)", "Media"),
-    ("Nivel N1–N5 y materialidad", "Nivel de triaje para ruta de atención, SLA y cupo", "TierAIRiskTeam vacío en las 2 iniciativas; sin campo de materialidad", "Nivel del triaje por iniciativa y definición oficial de material", "AI Risk Team / Walter", "Alta"),
-    ("Llave control → iniciativa", "Unir controles con su evaluación sin ambigüedad", "Detalle controles solo trae ID Riesgo; 12 riesgos se repiten entre iniciativas", "Agregar ID IA e IdCuestionario a Detalle controles", "Responsable de la base", "Media"),
-    ("Brecha crítica (GOB-02)", "Definición de brecha crítica y su estado", "Proxy: planes de riesgos Alto/Crítico; todos los planes 'En curso'", "Definición oficial y fecha de vencimiento por brecha", "AI Risk Team", "Media"),
-    ("Aprobación y cambios (GOB-01, GOB-04)", "Aprobación de la iniciativa y registro de cambios materiales", "Playbook trae registro y PO; no aprobación ni cambios", "Campo de aprobación y log de cambios materiales con reevaluación", "Programa IA (1.ª línea)", "Media"),
-    ("Cupo de cartera", "Casos en rojo por dimensión en toda la cartera", "Solo las 2 iniciativas del ejemplo", "Cargar todas las iniciativas evaluadas (o ingresar el conteo en Parametros)", "AI Risk Officer", "Media"),
-    ("Consistencia de estado", "Un único estado por iniciativa", "BCP-0312: 'Despliegue' en Reporte vs 'Ideación' en Playbook", "Definir fuente oficial del estado", "Programa IA", "Baja"),
-    ("Datos del Playbook", "Categoría IA y herramienta completas", "BCP-0312 sin categoría IA ni herramienta", "Completar campos núcleo del registro", "Programa IA (1.ª línea)", "Baja"),
-    ("RACI del control", "Responsable de cada control", "No está en la base", "Responsable y validador por control", "Especialidades", "Baja"),
-    ("Umbrales", "Umbrales cerrados", "Propios de IA preliminares; heredados por ratificar; Relevante sin semáforo", "Ratificar umbrales y regla de 'Relevante' en GOB-03", "Dueños de métricas (S12)", "Media"),
+put(ER, 25, 1, "Relaciones y cobertura hoy (base completa)", bold=True, color=NAVY)
+header(ER, 26, 1, ["#", "Tabla 1", "Campo", "Tabla 2", "Campo", "Relación", "Cobertura hoy", "", "", "Observación", "", "", "", ""], height=24)
+for rg in ("G26:I26", "J26:N26"): ER.merge_cells(rg)
+RELS = [
+    ("Playbook", "Código", "Iniciativas Playbook", "Código", "1 : 1", "448 de 459 cruzan tras limpiar el código (147 sin limpiar)", "El código del Playbook trae saltos de línea; limpiar con ESPACIOS(LIMPIAR())"),
+    ("Iniciativas Playbook", "Código", "Detalle evaluaciones", "ID IA", "1 : N", "162 de 162 evaluaciones; 150 iniciativas evaluadas", "Una iniciativa puede tener varias evaluaciones"),
+    ("Detalle evaluaciones", "IDCuestionario", "Detalle riesgos", "IdCuestionario", "1 : N", "167 de 167 riesgos; 67 evaluaciones con riesgos", "Detalle riesgos también trae ID IA directo"),
+    ("Detalle riesgos", "ID Riesgo", "Detalle controles", "ID Riesgo", "1 : N", "208 de 208 controles; 72 riesgos con controles", "ID Riesgo no es único: 155 únicos en 167 filas; 9 riesgos en más de 1 iniciativa (16 controles ambiguos)"),
+    ("Detalle riesgos", "IdCuestionario + ID Riesgo", "Detalle planes", "IdCuestionario + ID Riesgo", "1 : N", "173 de 173 filas (83 planes)", "Llave doble para no mezclar evaluaciones"),
+    ("Iniciativas Playbook", "Código", "TO BE · Métricas de apetito", "ID IA", "1 : N", "No existe", "19 métricas por iniciativa"),
+    ("TO BE · Catálogo de apetito", "Código métrica", "TO BE · Métricas de apetito", "Código métrica", "1 : N", "No existe", "Umbrales y dueño de la PPT v35"),
 ]
-for i, f in enumerate(FALT):
-    r = 5 + i
-    put(Fa, r, 1, i + 1, align=CENTER)
-    for j, v in enumerate(f): put(Fa, r, 2 + j, v, wrap=True, bold=(j == 0))
-    Fa.row_dimensions[r].height = 40
-Fa.conditional_formatting.add(f"G5:G{4+len(FALT)}", FormulaRule(formula=['G5="Alta"'], fill=PatternFill("solid", fgColor=SEM["Rojo"]), font=Font(name=F, bold=True, color=SEMF["Rojo"])))
-Fa.conditional_formatting.add(f"G5:G{4+len(FALT)}", FormulaRule(formula=['G5="Media"'], fill=PatternFill("solid", fgColor=SEM["Ámbar"]), font=Font(name=F, bold=True, color=SEMF["Ámbar"])))
-widths(Fa, [4, 22, 30, 36, 38, 24, 9])
-r = 6 + len(FALT)
-put(Fa, r, 2, "Estado de los 19 controles de apetito en el ejemplo", bold=True, color=NAVY)
-header(Fa, r + 1, 2, ["Estado del dato", "N.º controles (2 iniciativas)"])
-for i, s in enumerate(["Calculado", "Parcial", "Proxy", "Sin dato", "Ingresado"]):
-    put(Fa, r + 2 + i, 2, s)
-    put(Fa, r + 2 + i, 3, f'=COUNTIFS(BD_Controles!$C:$C,"Sí",BD_Controles!$U:$U,"{s}*")')
+for i, rl in enumerate(RELS):
+    rr = 27 + i; tobe = "TO BE" in rl[0] or "TO BE" in rl[2]
+    put(ER, rr, 1, i + 1, align=CENTER)
+    for j, v in enumerate(rl[:5]): put(ER, rr, 2 + j, v, wrap=True, color=(ORANGE if tobe else None))
+    put(ER, rr, 7, rl[5], wrap=True); ER.merge_cells(f"G{rr}:I{rr}")
+    put(ER, rr, 10, rl[6], wrap=True); ER.merge_cells(f"J{rr}:N{rr}")
+    ER.row_dimensions[rr].height = 30
+put(ER, 35, 1, "En este archivo", bold=True, color=NAVY)
+header(ER, 36, 1, ["Tabla fuente", "", "Hoja del archivo", "", "Cómo se une en el archivo", "", "", "", "", "", "", "", "", ""], height=22)
+for rg in ("A36:B36", "C36:D36", "E36:N36"): ER.merge_cells(rg)
+MAPH = [("Playbook · IniciativasVistaActual", "BD_Playbook", "Col 1 = ESPACIOS(LIMPIAR(código)); BD_Iniciativas la busca con BUSCARV"),
+        ("Reporte · Iniciativas Playbook", "BD_Iniciativas", "Llave Código; trae 6 campos de BD_Playbook"),
+        ("Reporte · Detalle evaluaciones", "BD_Evaluaciones", "Llave IDCuestionario"),
+        ("Reporte · Detalle riesgos", "BD_Riesgos", "Llave ID Riesgo; trae el estado de la evaluación por IdCuestionario"),
+        ("Reporte · Detalle planes", "BD_Planes", "Se une por IdCuestionario + ID Riesgo"),
+        ("Reporte · Detalle controles", "BD_Controles", "Trae ID IA, taxonomía y residual de BD_Riesgos por ID Riesgo"),
+        ("TO BE · Catálogo de apetito", "Catalogo_Apetito", "Dimensiones y 19 métricas de la PPT v35"),
+        ("TO BE · Métricas de apetito", "BD_Metricas_Apetito", "Llave ID IA + Código métrica; trae nombre, dimensión y umbral del catálogo")]
+for i, (a, b, c) in enumerate(MAPH):
+    rr = 37 + i; tobe = a.startswith("TO BE")
+    put(ER, rr, 1, a, color=(ORANGE if tobe else None)); ER.merge_cells(f"A{rr}:B{rr}")
+    cl = put(ER, rr, 3, b, bold=True); cl.hyperlink = f"#'{b}'!A1"; cl.font = font(bold=True, color="0563C1", underline="single"); ER.merge_cells(f"C{rr}:D{rr}")
+    put(ER, rr, 5, c); ER.merge_cells(f"E{rr}:N{rr}")
+widths(ER, [16, 16, 13, 16, 16, 13, 16, 16, 13, 16, 16, 13, 16, 16])
 
 # =====================================================================
-# Diccionario
+# 6. Recomendaciones
 # =====================================================================
-D = sheet("Diccionario", "7F7F7F")
-title(D, "Diccionario de datos", "Qué contiene cada campo, de dónde sale y si es dato, fórmula o ingreso.")
-header(D, 4, 1, ["Hoja", "Campo", "Tipo", "Fuente / cálculo"])
-DIC = []
-def add(h, cols, srcs, notes):
-    for c, s, n in zip(cols, srcs, notes): DIC.append((h, c, s, n))
-add("BD_Iniciativas", IC, SRC, [
-    "Reporte › Iniciativas Playbook › Código (= ID IA)", "Reporte › Nombre Iniciativa", "Reporte › Descripción Iniciativa", "Reporte › Estado (fase del ciclo de vida)",
-    "Reporte › Tipo de solución", "Playbook › Empresa", "Playbook › Tipo de Usuarios", "Playbook › Categoría IA", "Playbook › HerramientaUsuario (sin la nota del formulario)",
-    "Playbook › EstadoRegistroValor", "Playbook › Nombre PO", "Playbook › TierAIRiskTeam", "Lo registra el AI Risk Team si no hay Tier",
-    "Ingreso manual; si no, Tier → Nivel (Parametros 5)", "Nivel → materialidad (Parametros 6)", "Estado en lista de producción (Parametros 8)",
-    "Conteo en BD_Evaluaciones", "Conteo de estado Finalizado", "Conteo en BD_Riesgos", "Mayor riesgo residual de la iniciativa", "Planes 'En curso'",
-    "Controles de evaluación en BD_Controles", "Controles de apetito en BD_Controles", "Sí/No; alimenta GOB-01"])
-add("BD_Controles", CC, ["Fórmula", "Dato/Fórmula", "Dato", "Dato", "Reporte", "Reporte", "Reporte/Fórmula", "Reporte/Parámetro", "Reporte", "Reporte", "Reporte",
-                         "Fórmula", "Fórmula", "Fórmula", "Parámetro", "Parámetro", "Parámetro", "Ingreso/Fórmula", "Ingreso", "Fórmula", "Fórmula", "Parámetro", "Ingreso", "Fórmula"], [
-    "Correlativo", "Controles de evaluación: se busca por ID Riesgo en BD_Riesgos", "Sí = control de apetito", "Código de la métrica (Parametros 2)",
-    "Reporte › Detalle controles", "Reporte › Detalle controles", "Reporte › ID Control; apetito = ID IA + código", "Reporte › Descripción; apetito = nombre de la métrica",
-    "Reporte › Categoría", "Reporte › Naturaleza del control", "Reporte › Tipo de control", "Taxonomía del riesgo (BD_Riesgos)",
-    "Apetito: dimensión de la métrica; evaluación: taxonomía → dimensión", "Nombre de la dimensión", "Menor/Mayor es mejor o Categórico", "Umbral ámbar", "Umbral rojo",
-    "Valor del control de apetito (GOB-01/02/03 por fórmula; el resto lo registra la especialidad)", "Resultado del control de evaluación (Verde/Ámbar/Rojo)",
-    "Semáforo final del control", "Calculado, Parcial, Proxy, Sin dato o Ingresado", "Dueño de la métrica o fuente", "Responsable del control (RACI)", "Lista de controles de apetito en rojo"])
-add("Tablon_General", ["Columnas A–I", "Columnas J–M", "Columnas N–S", "Columnas T–U", "Clave iniciativa"], ["Fórmula"] * 5, [
-    "Ficha de BD_Iniciativas (solo en la primera fila de cada iniciativa)", "Control de BD_Controles", "Semáforo en la columna de su dimensión",
-    "Resultado de la hoja Apetito", "Código en cada fila, para filtrar"])
-add("Apetito", ["Controles de apetito", "Peor semáforo por dimensión", "¿Pasa por la ruta del apetito?", "Instancia que decide", "Cupo por dimensión"], ["Fórmula"] * 5, [
-    "Conteo por semáforo de los controles de apetito", "Rojo > Ámbar > Verde > Sin dato, solo controles de apetito",
-    "Sí si hay ≥1 control de apetito en rojo", "CAR si algún rojo lleva su dimensión al límite; si no, Comité RNF; ámbar → Gerencias (S6, S7)",
-    "Rojos en producción + fuera del archivo vs. apetito y límite (S8)"])
-for i, d in enumerate(DIC):
-    for j, v in enumerate(d): put(D, 5 + i, 1 + j, v, wrap=(j == 3))
-widths(D, [16, 28, 16, 70]); D.freeze_panes = "A5"
+RC = sheet("Recomendaciones", "FFC000")
+title(RC, "Recomendaciones para el to be", "Qué hay que añadir a las bases para que el esquema funcione con datos reales.")
+header(RC, 4, 1, ["#", "Recomendación", "Por qué (lo que se ve hoy en la base)", "Cambio to be", "Quién", "Prioridad"])
+RECS = [
+    ("Diferenciar los controles solo IA de los de RNF", "Detalle controles no distingue controles de IA de los RNF generales (208 controles sin marca)", "Campo 'Tipo de control: IA / RNF' en Detalle controles", "RNF · AI Risk Team", "Alta"),
+    ("Mostrar el detalle de las métricas de apetito por iniciativa", "Las 19 métricas no existen como registros; solo GOB-03 se obtiene de la base", "Tabla 'Métricas de apetito por iniciativa' con valor, semáforo, umbral y responsable (BD_Metricas_Apetito)", "Especialidades · AI Risk Officer", "Alta"),
+    ("Marcar qué control es métrica de apetito", "No hay campo que lo indique", "Campo '¿Métrica de apetito?' + código de métrica (GOB-01…MRM-04)", "AI Risk Officer", "Alta"),
+    ("Registrar el semáforo de cada control", "La base no trae resultado ni efectividad del control", "Campo 'Semáforo' (Verde/Ámbar/Rojo) por control y evaluación", "RNF y especialidades", "Alta"),
+    ("Asignar la dimensión a cada control", "No hay campo de dimensión; la taxonomía RNF no equivale a las 6 dimensiones", "Campo 'Dimensión' (RAF-IA-01…06) en Detalle controles", "AI Risk Officer", "Alta"),
+    ("Agregar ID IA e IdCuestionario a Detalle controles", "Solo trae ID Riesgo; 9 riesgos aparecen en más de 1 iniciativa (16 controles ambiguos)", "Llave completa: ID IA + IdCuestionario + ID Riesgo + ID Control", "Responsable de la base", "Alta"),
+    ("Registrar el nivel de triaje N1–N5", "TierAIRiskTeam vacío en las 2 iniciativas; sin campo de materialidad", "Campo 'Nivel N1–N5' y 'Material (N1–N3)' por iniciativa", "AI Risk Team", "Alta"),
+    ("Código único y limpio en el Playbook", "Sin limpiar solo cruzan 147 de 459; limpiando, 448", "Código sin saltos de línea ni espacios, validado al registrar", "Programa IA", "Media"),
+    ("Definir la regla de GOB-03 para Moderado y Relevante", "La PPT solo define bajo/medio, alto y crítico; la base usa 5 niveles", "Tabla de equivalencia residual RNF → semáforo", "AI Risk Officer · RNF", "Media"),
+    ("Etiquetar riesgos y controles con las 11 categorías IA", "Los riesgos IA no están separados (PPT S2)", "Campo 'Categoría IA' con el catálogo de 11 categorías", "RNF · AI Risk Team", "Media"),
+    ("Conseguir la fuente de las 18 métricas sin dato", "No existen en la base: Legal, Ciber, Operativo, Terceros y MRM", "Carga mensual por dueño de métrica", "Legal · Ciber · RNF · Terceros · MRM", "Media"),
+    ("Medir el cupo de la cartera por dimensión", "No se sabe cuántos casos en rojo hay hoy; sin eso no se distingue Comité RNF de CAR", "Conteo mensual de iniciativas materiales en producción con rojo", "AI Risk Officer", "Media"),
+    ("Una sola fuente para el estado de la iniciativa", "BCP-0312: '5. Despliegue' en el Reporte e 'Ideación' en el Playbook", "Definir la fuente oficial del estado", "Programa IA", "Baja"),
+    ("Responsable y fecha de evaluación del control", "La base no trae RACI ni vigencia del control", "Campos 'Responsable', 'Validador' y 'Fecha de evaluación'", "Especialidades", "Baja"),
+    ("Automatizar la carga de las tablas", "Hoy las bases se cruzan a mano", "Consultas (Power Query) con las llaves del Modelo_ER", "Equipo de datos", "Baja"),
+]
+for i, rc in enumerate(RECS):
+    rr = 5 + i
+    put(RC, rr, 1, i + 1, align=CENTER)
+    for j, v in enumerate(rc): put(RC, rr, 2 + j, v, wrap=True, bold=(j == 0))
+    RC.row_dimensions[rr].height = 40
+RC.conditional_formatting.add(f"F5:F{4+len(RECS)}", FormulaRule(formula=['F5="Alta"'], fill=PatternFill("solid", fgColor=SEM["Rojo"]), font=Font(name=F, bold=True, color=SEMF["Rojo"])))
+RC.conditional_formatting.add(f"F5:F{4+len(RECS)}", FormulaRule(formula=['F5="Media"'], fill=PatternFill("solid", fgColor=SEM["Ámbar"]), font=Font(name=F, bold=True, color=SEMF["Ámbar"])))
+widths(RC, [4, 34, 44, 44, 24, 9])
+RC.freeze_panes = "A5"
 
 # =====================================================================
-# Inicio
+# 0. Inicio
 # =====================================================================
 S = wb["Sheet"]; S.title = "Inicio"; S.sheet_view.showGridLines = False; S.sheet_properties.tabColor = NAVY
-wb.move_sheet("Inicio", offset=-(len(wb.sheetnames) - 1))
-title(S, "Esquema de controles de apetito de riesgo IA · BCP", "Ejemplo con 2 iniciativas (BCP-0312 y BCP-0086). Fuentes: Reporte iniciativas IA, Playbook 20.11 y PPT Comité Gobierno IA v35.")
-put(S, 4, 1, "Regla", bold=True, color=NAVY)
-S["B4"] = "Las métricas de apetito son controles de la evaluación de riesgos, dentro de 6 dimensiones. Cada control tiene semáforo. Si algún control de apetito está en Rojo, la iniciativa pasa por la ruta del apetito."
+title(S, "Esquema to be · controles de apetito de riesgo IA (BCP)",
+      "Propuesta de esquema. Ejemplo con 2 iniciativas: BCP-0312 y BCP-0086. Fuentes: Reporte iniciativas IA, Playbook 20.11 y PPT Comité Gobierno IA v35.")
+S["A4"] = "Idea"; S["A4"].font = font(bold=True, color=NAVY)
+S["B4"] = "Las métricas de apetito son controles de la evaluación de riesgos, dentro de 6 dimensiones, con un semáforo por control. Si alguna está en rojo, la iniciativa pasa por la ruta del apetito."
 S["B4"].font = font(size=10); S["B4"].alignment = WRAP; S.merge_cells("B4:L4"); S.row_dimensions[4].height = 30
-
-put(S, 6, 1, "Flujo de información", bold=True, color=NAVY)
-def box(r, c, txt, fill, w=2, h=1):
+S["A6"] = "Flujo"; S["A6"].font = font(bold=True, color=NAVY)
+def box(r, c, txt, fill, w=2, h=1, fc="FFFFFF"):
     S.merge_cells(start_row=r, start_column=c, end_row=r + h - 1, end_column=c + w - 1)
-    cell = S.cell(row=r, column=c, value=txt); cell.fill = PatternFill("solid", fgColor=fill)
-    cell.font = font(bold=True, color="FFFFFF" if fill in (NAVY, BLUE, "C00000", "00B050", "7F7F7F") else "000000"); cell.alignment = CENTER
-def arrow(r, c, t="▶"):
-    cell = S.cell(row=r, column=c, value=t); cell.font = font(size=14, bold=True, color=NAVY); cell.alignment = CENTER
-box(8, 1, "FUENTES\nPlaybook 20.11\n(IniciativasVistaActual)", "D9D9D9", 2, 2)
-box(11, 1, "FUENTES\nReporte iniciativas IA\n(5 hojas)", "D9D9D9", 2, 2)
-box(14, 1, "FUENTES\nPPT Gobierno IA v35\n(umbrales y rutas)", "D9D9D9", 2, 2)
-for rr in (8, 11): arrow(rr, 3)
-arrow(14, 3)
-box(8, 4, "BD_Iniciativas", BLUE, 2, 1); box(9, 4, "BD_Evaluaciones", BLUE, 2, 1)
-box(11, 4, "BD_Riesgos", BLUE, 2, 1); box(12, 4, "BD_Planes", BLUE, 2, 1)
-box(14, 4, "Parametros", "7F7F7F", 2, 2)
-arrow(10, 6); arrow(12, 6); arrow(14, 6)
-box(10, 7, "BD_Controles\ncontroles de evaluación\n+ controles de apetito\n→ semáforo", "C00000", 2, 4)
-arrow(10, 9); arrow(13, 9)
-box(9, 10, "Tablon_General\niniciativa × dimensión × control", "00B050", 2, 2)
-box(12, 10, "Apetito\n¿ruta del apetito? · instancia", "C00000", 2, 2)
-box(15, 10, "Faltantes", "FFC000", 2, 1)
-for rr in range(8, 16): S.row_dimensions[rr].height = 22
-
-put(S, 18, 1, "Hojas del archivo", bold=True, color=NAVY)
-header(S, 19, 1, ["Hoja", "Qué contiene", "", "", "", "Fuente", "", "Alimenta a", ""])
-for rg in ("B19:E19", "F19:G19", "H19:I19"): S.merge_cells(rg)
-HOJAS = [("Parametros", "Dimensiones, 19 controles de apetito con umbrales, mapeos y rutas", "PPT v35", "Todas"),
-         ("BD_Iniciativas", "Ficha de cada iniciativa: estado, nivel, categoría, tipo de usuario, solución, empresa, herramienta", "Reporte + Playbook", "Tablón, Apetito"),
-         ("BD_Evaluaciones", "Cuestionarios de evaluación de riesgos", "Reporte › Detalle evaluaciones", "BD_Iniciativas"),
-         ("BD_Riesgos", "Riesgos por evaluación, taxonomía, residual y dimensión", "Reporte › Detalle riesgos", "BD_Controles, GOB-03"),
-         ("BD_Planes", "Planes de acción por riesgo; proxy de brecha crítica", "Reporte › Detalle planes", "GOB-02"),
-         ("BD_Controles", "Todos los controles por dimensión, con marca de apetito y semáforo", "Reporte › Detalle controles + Parametros", "Tablón, Apetito"),
-         ("Tablon_General", "Vista general: iniciativa, control y semáforo por dimensión", "Fórmulas", "—"),
-         ("Apetito", "Iniciativas en ruta del apetito, instancia que decide, cupo por dimensión y ficha", "Fórmulas", "Tablón"),
-         ("Faltantes", "Qué falta añadir para cumplir el esquema", "Análisis", "—"),
-         ("Diccionario", "Campo, tipo y fuente", "—", "—")]
-for i, h in enumerate(HOJAS):
-    r = 20 + i
-    c = put(S, r, 1, h[0], bold=True); c.hyperlink = f"#'{h[0]}'!A1"; c.font = font(bold=True, color="0563C1", underline="single")
-    put(S, r, 2, h[1], wrap=True); S.merge_cells(f"B{r}:E{r}")
-    put(S, r, 6, h[2], wrap=True); S.merge_cells(f"F{r}:G{r}")
-    put(S, r, 8, h[3], wrap=True); S.merge_cells(f"H{r}:I{r}")
-    S.row_dimensions[r].height = 28
-
-put(S, 31, 1, "Resumen del ejemplo", bold=True, color=NAVY)
-summ = [("Iniciativas", '=COUNTA(BD_Iniciativas!A5:A104)'),
-        ("Controles totales", '=COUNTA(BD_Controles!B5:B1000)'),
-        ("Controles de apetito", '=COUNTIF(BD_Controles!C:C,"Sí")'),
-        ("Controles de apetito en rojo", '=COUNTIFS(BD_Controles!C:C,"Sí",BD_Controles!T:T,"Rojo")'),
-        ("Iniciativas en ruta del apetito", '=COUNTIF(Apetito!R6:R15,"Sí*")')]
+    cell = S.cell(row=r, column=c, value=txt); cell.fill = PatternFill("solid", fgColor=fill); cell.font = font(bold=True, color=fc); cell.alignment = CENTER
+def arr(r, c):
+    cell = S.cell(row=r, column=c, value="▶"); cell.font = font(size=14, bold=True, color=NAVY); cell.alignment = CENTER
+box(8, 1, "1. Fuentes (as is)\nPlaybook + Reporte\niniciativas IA", "D9D9D9", 2, 3, "000000"); arr(9, 3)
+box(8, 4, "2. Modelo_ER\ncómo se unen\nlas tablas", NAVY, 2, 3); arr(9, 6)
+box(8, 7, "3. Módulos BD_\n6 tablas as is\n+ 2 tablas to be", BLUE, 2, 3); arr(9, 9)
+box(8, 10, "4. Tablon_General\niniciativa × control\n× dimensión", "00B050", 2, 3); arr(9, 12)
+box(8, 13, "5. Apetito\n¿ruta del apetito?\nquién decide", "C00000", 2, 3)
+for rr in range(8, 11): S.row_dimensions[rr].height = 20
+S["A13"] = "Hojas"; S["A13"].font = font(bold=True, color=NAVY)
+header(S, 14, 1, ["Hoja", "", "Qué contiene", "", "", "", "", "Estado", ""], height=22)
+for rg in ("A14:B14", "C14:G14", "H14:I14"): S.merge_cells(rg)
+HOJAS = [("Modelo_ER", "Tablas actuales, sus llaves y cómo se unen (con cobertura real)", "As is + to be"),
+         ("BD_Playbook", "Inventario: empresa, tipo de usuario, categoría IA, herramienta, Tier, PO", "As is"),
+         ("BD_Iniciativas", "Ficha de la iniciativa (Reporte + Playbook)", "As is"),
+         ("BD_Evaluaciones", "Cuestionarios de evaluación", "As is"),
+         ("BD_Riesgos", "Riesgos, taxonomía y residual", "As is"),
+         ("BD_Planes", "Planes de acción por riesgo", "As is"),
+         ("BD_Controles", "Controles de la evaluación", "As is"),
+         ("Catalogo_Apetito", "6 dimensiones y 19 métricas con umbrales (PPT v35)", "To be"),
+         ("BD_Metricas_Apetito", "Valor y semáforo de cada métrica por iniciativa", "To be"),
+         ("Tablon_General", "Una fila por control; semáforo en su dimensión", "To be"),
+         ("Apetito", "Resumen, detalle de las 19 métricas, quién decide y pasos de la ruta", "To be"),
+         ("Recomendaciones", "Qué añadir a las bases para el to be", "—")]
+for i, (h, d, e) in enumerate(HOJAS):
+    rr = 15 + i
+    c = put(S, rr, 1, h, bold=True); c.hyperlink = f"#'{h}'!A1"; c.font = font(bold=True, color="0563C1", underline="single"); S.merge_cells(f"A{rr}:B{rr}")
+    put(S, rr, 3, d, wrap=True); S.merge_cells(f"C{rr}:G{rr}")
+    put(S, rr, 8, e, align=CENTER, color=(ORANGE if e == "To be" else None), bold=(e == "To be")); S.merge_cells(f"H{rr}:I{rr}")
+S["A29"] = "Leyenda"; S["A29"].font = font(bold=True, color=NAVY)
+leg = [("Encabezado azul", NAVY, "FFFFFF", "Campo que existe hoy (as is)"), ("Encabezado naranja", ORANGE, "FFFFFF", "Tabla o campo nuevo (to be)"),
+       ("Celda amarilla", "FFF2CC", "0000FF", "Dato que registra la especialidad (to be)"), ("Celda gris", GREY, "000000", "Fórmula (BUSCARV / CONTAR.SI.CONJUNTO)")]
+for i, (a, f, fc, d) in enumerate(leg):
+    c = S.cell(row=30 + i, column=1, value=a); c.fill = PatternFill("solid", fgColor=f); c.font = font(bold=True, color=fc); c.border = BOX
+    S.merge_cells(f"A{30+i}:B{30+i}"); S.cell(row=30 + i, column=3, value=d).font = font()
+for i, k in enumerate(SEM):
+    c = S.cell(row=34 + i, column=1, value=k); c.fill = PatternFill("solid", fgColor=SEM[k]); c.font = font(bold=True, color=SEMF[k]); c.border = BOX
+    S.merge_cells(f"A{34+i}:B{34+i}")
+S.cell(row=37, column=3, value="Sin dato = la base no trae el valor").font = font()
+S["A39"] = "Resumen del ejemplo"; S["A39"].font = font(bold=True, color=NAVY)
+summ = [("Iniciativas", f"=COUNTA(BD_Iniciativas!A5:A{I_LAST})"), ("Controles RNF (as is)", f"=COUNTA(BD_Controles!A5:A{C_LAST})"),
+        ("Métricas de apetito (to be)", f"=COUNTA(BD_Metricas_Apetito!B5:B{MA_LAST})"),
+        ("Métricas con dato", f'=COUNTIFS(BD_Metricas_Apetito!J5:J{MA_LAST},"<>Sin dato")'),
+        ("Iniciativas en ruta del apetito", f'=COUNTIF(Apetito!P6:P{5+len(IDS)},"Sí")')]
 for i, (a, f) in enumerate(summ):
-    put(S, 32 + i, 1, a, bold=True); S.merge_cells(f"A{32+i}:B{32+i}"); put(S, 32 + i, 3, f, bold=True, align=CENTER)
+    rr = 40 + i; put(S, rr, 1, a, bold=True, fill=GREY); S.merge_cells(f"A{rr}:C{rr}"); put(S, rr, 4, f, bold=True, align=CENTER)
+widths(S, [14, 12, 6, 14, 12, 6, 14, 12, 6, 14, 12, 6, 14, 12])
 
-put(S, 38, 1, "Leyenda", bold=True, color=NAVY)
-lg = S.cell(row=39, column=1, value="Ingreso"); lg.fill = INFILL; lg.font = font(color="0000FF"); lg.border = BOX
-S["B39"] = "Celda que registra la especialidad o el usuario"; S["B39"].font = font()
-lg = S.cell(row=40, column=1, value="Fórmula"); lg.fill = GFILL; lg.font = font(); lg.border = BOX
-S["B40"] = "Calculada; no editar"; S["B40"].font = font()
-for i, k in enumerate(["Verde", "Ámbar", "Rojo", "Sin dato"]):
-    c = S.cell(row=41 + i, column=1, value=k); c.fill = PatternFill("solid", fgColor=SEM[k]); c.font = font(bold=True, color=SEMF[k]); c.border = BOX
-S["B44"] = "Sin dato = la base no trae el valor (ver Faltantes)"; S["B44"].font = font()
-widths(S, [16, 16, 6, 14, 14, 6, 16, 16, 6, 14, 14, 6])
-
-for ws in wb.worksheets:
-    ws.sheet_view.zoomScale = 90
+# orden de hojas
+wanted = ["Inicio", "Modelo_ER", "BD_Playbook", "BD_Iniciativas", "BD_Evaluaciones", "BD_Riesgos", "BD_Planes", "BD_Controles",
+          "Catalogo_Apetito", "BD_Metricas_Apetito", "Tablon_General", "Apetito", "Recomendaciones"]
+wb._sheets = [wb[n] for n in wanted]
+wb.active = 0
 wb.save(OUT)
-print("ok", len(rows), "controles", C_LAST)
+print("ok", len(keys), "filas tablón")
