@@ -17,6 +17,7 @@ Indicadores de apetito de riesgo de las iniciativas de IA de Credicorp, para la 
 | `07_Analisis_Reporte_Iniciativas/` | Análisis de la base "Reporte iniciativas IA" (BCP), hallazgos y reporte HTML/Excel de iniciativas, riesgos y checklist de los indicadores RAF IA v18 (slides 5 y 6), viabilidad de las 19 métricas de la PPT v35 con la base oficial y 2 slides (formato v35) con la información que falta por métrica. |
 | `08_Herramienta_Gobierno_IA/` | Guía de ruta interactiva (HTML) del marco de apetito al riesgo de IA y las rutas de atención y autonomía, basada en la PPT Comité Gobierno IA v35, con su archivo de datos, README e informe. |
 | `09_Esquema_Controles_Apetito/` | Propuesta to be: modelo entidad-relación de las bases actuales, módulos con campos existentes, tablón general de controles por dimensión, hoja de la ruta del apetito con el detalle de las 19 métricas y recomendaciones. Ejemplo con 2 iniciativas. |
+| `11_Gap_Informacion_Metricas/` | Cierre MRM: gap de información por cada una de las 19 métricas de apetito (qué falta, fuente y responsable) y los campos recomendados para calcularlas, con su prioridad. |
 
 Cada entregable tiene un `.md` con la conclusión y un `.xlsx` con el detalle.
 Los archivos de `Inputs/` y `Grabaciones/` no se editan; los análisis se guardan en carpetas numeradas.
